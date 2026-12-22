@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign in — United Services</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
+<link rel="stylesheet" href="../styles.css?v=15">
+<link rel="stylesheet" href="app.css?v=15">
+<style>
+  .auth-wrap { max-width: 440px; margin: 0 auto; padding: clamp(28px, 7vw, 64px) 20px 80px; }
+  .auth-logo { display: flex; align-items: center; gap: 11px; justify-content: center; margin-bottom: 30px; text-decoration: none; }
+  .auth-logo img { width: 34px; height: 34px; }
+  .auth-logo span { font-family: var(--font-display); font-weight: 800; font-size: 15px; line-height: 1.25; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; margin-bottom: 22px; }
+  .seg button { appearance: none; border: 0; background: none; color: var(--fg-dim); font: 600 13.5px/1 var(--font-body); padding: 11px; border-radius: 999px; cursor: pointer; }
+  .seg button[aria-selected="true"] { background: var(--fg); color: var(--ink); }
+  .role { display: grid; gap: 10px; margin-top: 8px; }
+  .role label { display: block; position: relative; cursor: pointer; }
+  .role input { position: absolute; opacity: 0; pointer-events: none; }
+  .role .box { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--ink-2); }
+  .role input:checked + .box { border-color: var(--fg); background: var(--surface-2); }
+  .role input:focus-visible + .box { outline: 2px solid var(--fg); outline-offset: 2px; }
+  .role .box b { display: block; font-size: 14.5px; font-family: var(--font-display); }
+  .role .box i { display: block; font-style: normal; color: var(--fg-dim); font-size: 12.5px; margin-top: 3px; line-height: 1.45; }
+  .alt { text-align: center; color: var(--fg-faint); font-size: 13px; margin-top: 22px; }
+  .alt a { color: var(--fg-dim); }
+</style>
+</head>
+<body class="app">
+
+<div class="auth-wrap">
+  <a class="auth-logo" href="../index.html">
+    <img src="../assets/logo-chrome.png" alt="">
+    <span>United Services<br>Recruiting</span>
+  </a>
+
+  <div class="card">
+    <div class="seg" role="tablist">
+      <button id="t-in"  role="tab" aria-selected="true">Sign in</button>
+      <button id="t-up"  role="tab" aria-selected="false">Create account</button>
+    </div>
+
+    <form id="f-auth" novalidate>
+      <h1 id="a-title" style="font-size:22px">Welcome back</h1>
+      <p class="lede" id="a-lede">Sign in to your driver or carrier account.</p>
+
+      <div id="role-wrap" hidden>
+        <label class="field" style="margin-bottom:-6px"><span>I am a</span></label>
+        <div class="role">
+          <label>
+            <input type="radio" name="role" value="driver" checked>
+            <div class="box">
+              <b>Driver</b>
+              <i>Build a profile, control who sees your CDL, get contacted by carriers.</i>
+            </div>
+          </label>
+          <label>
+            <input type="radio" name="role" value="carrier">
+            <div class="box">
+              <b>Carrier</b>
+              <i>Search drivers, run your own MVR and PSP checks, pay only for contact details.</i>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>Email</span>
+        <input type="email" id="a-email" autocomplete="email" required placeholder="you@company.com">
+      </label>
+
+      <label class="field">
+        <span>Password</span>
+        <input type="password" id="a-pass" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters">
+      </label>
+
+      <div id="a-msg"></div>
+
+      <div class="btn-row">
+        <button class="b full" id="a-go" type="submit">Sign in</button>
+      </div>
+    </form>
+
+    <p class="alt" id="a-forgot"><a href="#" id="lnk-reset">Forgot your password?</a></p>
+  </div>
+
+  <p class="alt">
+    Carriers: you'll confirm your USDOT after signing up.<br>
+    <a href="../index.html">Back to the main site</a>
+  </p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="../js/config.js?v=15"></script>
+<script src="js/app.js?v=15"></script>
+<script>
+(function () {
+  'use strict';
+  var A = window.USR, sb = A.sb;
+  var mode = 'in';
+  var q = new URLSearchParams(location.search);
+
+  var elTitle = A.one('#a-title'), elLede = A.one('#a-lede'), elGo = A.one('#a-go');
+  var elRole  = A.one('#role-wrap'), elPass = A.one('#a-pass'), elForgot = A.one('#a-forgot');
+
+  function setMode(m) {
+    mode = m;
+    A.one('#t-in').setAttribute('aria-selected', m === 'in' ? 'true' : 'false');
+    A.one('#t-up').setAttribute('aria-selected', m === 'up' ? 'true' : 'false');
+    elRole.hidden = m !== 'up';
+    elForgot.hidden = m !== 'in';
+    elTitle.textContent = m === 'in' ? 'Welcome back' : 'Create your account';
+    elLede.textContent  = m === 'in'
+      ? 'Sign in to your driver or carrier account.'
+      : 'One account. Drivers keep control of their CDL; carriers pay only for contact details.';
+    elGo.textContent = m === 'in' ? 'Sign in' : 'Create account';
+    elPass.setAttribute('autocomplete', m === 'in' ? 'current-password' : 'new-password');
+    A.say('#a-msg', '');
+  }
+  A.one('#t-in').addEventListener('click', function () { setMode('in'); });
+  A.one('#t-up').addEventListener('click', function () { setMode('up'); });
+
+  // Signed up, email confirmed, but the profile row was never written —
+  // land them back here to pick a role rather than on a dead portal.
+  if (q.get('finish')) {
+    setMode('up');
+    elTitle.textContent = 'Finish setting up';
+    elLede.textContent = 'Your account exists but has no role yet. Choose one to continue.';
+    elGo.textContent = 'Continue';
+  } else {
+    setMode(q.get('mode') === 'up' ? 'up' : 'in');
+  }
+
+  function role() {
+    var r = A.all('input[name="role"]').filter(function (i) { return i.checked; })[0];
+    return r ? r.value : 'driver';
+  }
+
+  // The role row is the user's own claim; the schema only accepts driver or
+  // carrier here, so nobody can self-grant admin.
+  function ensureProfile(uid, wanted) {
+    return sb.from('profiles').select('id, role').eq('id', uid).maybeSingle().then(function (r) {
+      if (r.error) throw r.error;
+      if (r.data) return r.data.role;
+      return sb.from('profiles').insert({ id: uid, role: wanted }).then(function (ins) {
+        if (ins.error) throw ins.error;
+        return wanted;
+      });
+    });
+  }
+
+  function land(r) { location.href = q.get('next') || A.home(r); }
+
+  A.one('#f-auth').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var email = A.one('#a-email').value.trim();
+    var pass  = elPass.value;
+    if (!email || pass.length < 8) {
+      A.say('#a-msg', 'Enter your email and a password of at least 8 characters.', 'bad');
+      return;
+    }
+    A.busy(elGo, true);
+    A.say('#a-msg', '');
+
+    var work = mode === 'in'
+      ? sb.auth.signInWithPassword({ email: email, password: pass }).then(function (r) {
+          if (r.error) throw r.error;
+          return ensureProfile(r.data.user.id, 'driver').then(land);
+        })
+      : sb.auth.signUp({ email: email, password: pass }).then(function (r) {
+          if (r.error) throw r.error;
+          // Email confirmation on: no session yet, so the profile row has to
+          // wait until they come back and sign in.
+          if (!r.data.session) {
+            A.busy(elGo, false);
+            A.say('#a-msg', 'Check your email to confirm your address, then sign in.', 'ok');
+            return null;
+          }
+          return ensureProfile(r.data.user.id, role()).then(land);
+        });
+
+    work.catch(function (err) {
+      A.busy(elGo, false);
+      A.say('#a-msg', A.clean(err), 'bad');
+    });
+  });
+
+  A.one('#lnk-reset').addEventListener('click', function (e) {
+    e.preventDefault();
+    var email = A.one('#a-email').value.trim();
+    if (!email) { A.say('#a-msg', 'Type your email above first, then tap the reset link.', 'warn'); return; }
+    sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })
+      .then(function (r) {
+        A.say('#a-msg', r.error ? A.clean(r.error) : 'Password reset link sent. Check your email.',
+              r.error ? 'bad' : 'ok');
+      });
+  });
+
+  // Already signed in? Skip straight through.
+  sb.auth.getSession().then(function (r) {
+    if (!r.data || !r.data.session || q.get('finish')) return;
+    return sb.from('profiles').select('role').eq('id', r.data.session.user.id).maybeSingle()
+      .then(function (p) { if (p.data) land(p.data.role); });
+  });
+})();
+</script>
+</body>
+</html>

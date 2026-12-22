@@ -50,8 +50,9 @@ select count(*) as rows_visible from driver_profiles;
 \echo '=== 5. TIER 2 — no consent yet, read must fail ==='
 do $$ begin
   perform get_driver_cdl('dddddddd-0000-0000-0000-000000000001');
-  raise exception 'SECURITY FAIL: read CDL without consent';
-exception when others then
+  raise exception 'SECURITY FAIL: read CDL without consent' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+        when others then
   if sqlerrm like '%no active consent%' then raise notice 'PASS: blocked (%)', sqlerrm;
   else raise; end if;
 end $$;
@@ -61,8 +62,9 @@ reset role; update carriers set credits = 10 where id='aaaaaaaa-0000-0000-0000-0
 set role authenticated; set test.uid = '22222222-2222-2222-2222-222222222222';
 do $$ begin
   perform request_cdl('dddddddd-0000-0000-0000-000000000001');
-  raise exception 'SECURITY FAIL: requested CDL with no credits';
-exception when others then
+  raise exception 'SECURITY FAIL: requested CDL with no credits' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+        when others then
   if sqlerrm like '%insufficient credits%' then raise notice 'PASS: blocked (%)', sqlerrm;
   else raise; end if;
 end $$;
@@ -84,8 +86,9 @@ select first_name, last_name, cdl_number, dob, issue_state from get_driver_cdl('
 set test.uid = '33333333-3333-3333-3333-333333333333';
 do $$ begin
   perform get_driver_cdl('dddddddd-0000-0000-0000-000000000001');
-  raise exception 'SECURITY FAIL: carrier B read carrier A consent';
-exception when others then
+  raise exception 'SECURITY FAIL: carrier B read carrier A consent' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+        when others then
   if sqlerrm like '%no active consent%' then raise notice 'PASS: blocked (%)', sqlerrm;
   else raise; end if;
 end $$;
@@ -94,8 +97,9 @@ end $$;
 set test.uid = '22222222-2222-2222-2222-222222222222';
 do $$ begin
   perform get_driver_contact('dddddddd-0000-0000-0000-000000000001');
-  raise exception 'SECURITY FAIL: contact before payment';
-exception when others then
+  raise exception 'SECURITY FAIL: contact before payment' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+        when others then
   if sqlerrm like '%not unlocked%' then raise notice 'PASS: blocked (%)', sqlerrm;
   else raise; end if;
 end $$;
@@ -111,8 +115,9 @@ select delta, balance_after, reason from credit_ledger where carrier_id='aaaaaaa
 set role authenticated; set test.uid = '33333333-3333-3333-3333-333333333333';
 do $$ begin
   perform unlock_contact('dddddddd-0000-0000-0000-000000000001');
-  raise exception 'SECURITY FAIL: double unlock while in contact';
-exception when others then
+  raise exception 'SECURITY FAIL: double unlock while in contact' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+        when others then
   if sqlerrm like '%already in contact%' then raise notice 'PASS: blocked (%)', sqlerrm;
   else raise; end if;
 end $$;
@@ -138,9 +143,12 @@ select full_name, phone from get_driver_contact('dddddddd-0000-0000-0000-0000000
 
 \echo '=== 17. anon is locked out of everything ==='
 reset role; set role anon; set test.uid = '';
-do $$ begin perform count(*) from driver_profiles; raise exception 'SECURITY FAIL: anon read driver_profiles'; exception when insufficient_privilege then raise notice 'PASS: anon denied driver_profiles'; when others then raise notice 'PASS: anon blocked (%)', sqlerrm; end $$;
-do $$ begin perform count(*) from driver_search; raise exception 'SECURITY FAIL: anon read driver_search'; exception when others then raise notice 'PASS: anon blocked from driver_search'; end $$;
-do $$ begin perform cdl_key(); raise exception 'SECURITY FAIL: anon read cdl_key'; exception when others then raise notice 'PASS: cdl_key not callable'; end $$;
+do $$ begin perform count(*) from driver_profiles; raise exception 'SECURITY FAIL: anon read driver_profiles' using errcode = 'triggered_action_exception'; exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: anon denied driver_profiles'; when others then raise notice 'PASS: anon blocked (%)', sqlerrm; end $$;
+do $$ begin perform count(*) from driver_search; raise exception 'SECURITY FAIL: anon read driver_search' using errcode = 'triggered_action_exception'; exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: anon blocked from driver_search'; end $$;
+do $$ begin perform cdl_key(); raise exception 'SECURITY FAIL: anon read cdl_key' using errcode = 'triggered_action_exception'; exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: cdl_key not callable'; end $$;
 
 \echo '=== 18. audit trail ==='
 reset role;
@@ -183,10 +191,11 @@ begin
     begin
       perform request_cdl(('eeeeeeee-0000-0000-0000-00000000000'||g)::uuid);
       n := n + 1;
-    exception when others then
+    exception when triggered_action_exception then raise;
+           when others then
       raise notice 'PASS: capped after % more requests, total % (%)', n, n + 1, sqlerrm;
       return;
     end;
   end loop;
-  raise exception 'SECURITY FAIL: no daily cap, made % extra requests', n;
+  raise exception 'SECURITY FAIL: no daily cap, made % extra requests', n using errcode = 'triggered_action_exception';
 end $$;

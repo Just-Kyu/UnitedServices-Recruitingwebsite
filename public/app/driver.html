@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Driver portal — United Services</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
+<link rel="stylesheet" href="../styles.css?v=15">
+<link rel="stylesheet" href="app.css?v=15">
+</head>
+<body class="app">
+
+<header class="app-bar">
+  <a class="brand" href="../index.html">
+    <img src="../assets/logo-chrome.png" alt="">
+    <span>United Services</span>
+  </a>
+  <div class="spacer"></div>
+  <div class="who" id="app-bar-who"></div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Driver portal">
+  <button class="tab" role="tab" data-panel="profile"  aria-selected="true">My profile</button>
+  <button class="tab" role="tab" data-panel="cdl"      aria-selected="false">My CDL</button>
+  <button class="tab" role="tab" data-panel="requests" aria-selected="false">Requests</button>
+</nav>
+
+<main class="wrap">
+
+  <!-- ─────────────────────────── PROFILE ─────────────────────────── -->
+  <section class="panel" id="panel-profile" role="tabpanel">
+    <div id="status-strip"></div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-h">
+        <div>
+          <h2>What carriers can see for free</h2>
+          <p class="lede">None of this identifies you. Your name, phone and email stay hidden
+             until a carrier has checked your record and paid to reach you.</p>
+        </div>
+      </div>
+
+      <form id="f-profile">
+        <div class="row c2">
+          <label class="field"><span>First name</span>
+            <input id="p-first" autocomplete="given-name" placeholder="Required before publishing">
+          </label>
+          <label class="field"><span>Last name</span>
+            <input id="p-last" autocomplete="family-name" placeholder="Required before publishing">
+          </label>
+        </div>
+        <p class="hint">Your name is released at step&nbsp;2, with your permission, because
+           PSP and MVR checks cannot be run without it. Never before.</p>
+
+        <div class="row c2">
+          <label class="field"><span>Phone</span>
+            <input id="p-phone" type="tel" autocomplete="tel" placeholder="(555) 555-0100">
+          </label>
+          <label class="field"><span>Email for carriers</span>
+            <input id="p-email" type="email" autocomplete="email" placeholder="you@email.com">
+          </label>
+        </div>
+        <p class="hint">Released only after a carrier pays. We put the phone number first —
+           carriers are told to call, not to wait for a reply here.</p>
+
+        <div class="row c3">
+          <label class="field"><span>City</span>
+            <input id="p-city" placeholder="Columbus">
+          </label>
+          <label class="field"><span>State</span>
+            <input id="p-state" maxlength="2" placeholder="OH" style="text-transform:uppercase">
+          </label>
+          <label class="field"><span>Years of experience</span>
+            <input id="p-exp" type="number" min="0" max="60" step="0.5" placeholder="3">
+          </label>
+        </div>
+
+        <div class="row c2">
+          <label class="field"><span>CDL class</span>
+            <select id="p-class">
+              <option value="">Select</option>
+              <option>A</option><option>B</option><option>C</option>
+            </select>
+          </label>
+          <label class="field"><span>What are you looking for</span>
+            <select id="p-category">
+              <option value="">Select</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint" id="cat-hint"></p>
+
+        <label class="field" style="margin-bottom:0"><span>Equipment you run</span></label>
+        <div class="chips" id="p-equipment"></div>
+
+        <label class="field" style="margin-bottom:0"><span>Routes you want</span></label>
+        <div class="chips" id="p-routes"></div>
+
+        <label class="field" style="margin-bottom:0"><span>Endorsements</span></label>
+        <div class="chips" id="p-endorsements"></div>
+
+        <div class="row c2">
+          <label class="field"><span>Pay you're looking for</span>
+            <input id="p-pay" placeholder="$0.65/mi, or 28%" maxlength="40">
+          </label>
+          <label class="field"><span>Available from</span>
+            <input id="p-available" type="date">
+          </label>
+        </div>
+
+        <label class="check">
+          <input type="checkbox" id="p-sap">
+          <span>I'm an SAP driver (return-to-duty process)
+            <br><em style="color:var(--fg-faint);font-style:normal;font-size:12.5px">
+            Carriers filter for this deliberately — demand is high and it is not a disadvantage here.</em>
+          </span>
+        </label>
+
+        <div id="profile-msg"></div>
+        <div class="btn-row">
+          <button class="b" id="p-save" type="submit">Save profile</button>
+          <button class="b ghost" id="p-publish" type="button"></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────── CDL ─────────────────────────── -->
+  <section class="panel" id="panel-cdl" role="tabpanel">
+    <div class="card">
+      <div class="card-h">
+        <div>
+          <h2>Your licence details</h2>
+          <p class="lede">Stored encrypted. No carrier sees any of this until you approve
+             that specific company by name.</p>
+        </div>
+      </div>
+
+      <div class="note">
+        <b>Why we ask.</b> A carrier cannot check your MVR or PSP without your licence
+        number, date of birth and name. Giving it to them is how you skip the paperwork
+        and get a straight yes or no — and you decide, one carrier at a time.
+      </div>
+
+      <form id="f-cdl">
+        <div class="row c2">
+          <label class="field"><span>CDL number</span>
+            <input id="c-number" placeholder="As printed on your licence" autocomplete="off">
+          </label>
+          <label class="field"><span>Issuing state</span>
+            <input id="c-issue-state" maxlength="2" placeholder="OH" style="text-transform:uppercase" autocomplete="off">
+          </label>
+        </div>
+        <div class="row c3">
+          <label class="field"><span>Date of birth</span>
+            <input id="c-dob" type="date" autocomplete="off">
+          </label>
+          <label class="field"><span>Issued on</span>
+            <input id="c-issued" type="date" autocomplete="off">
+          </label>
+          <label class="field"><span>Expires on</span>
+            <input id="c-expiry" type="date" autocomplete="off">
+          </label>
+        </div>
+
+        <div id="cdl-msg"></div>
+        <div class="btn-row">
+          <button class="b" id="c-save" type="submit">Save licence details</button>
+        </div>
+      </form>
+
+      <p class="hint">We never ask for a photo or scan of your licence, and we never ask
+         for your social security number. If any page claiming to be us does, it isn't us.</p>
+    </div>
+  </section>
+
+  <!-- ─────────────────────────── REQUESTS ─────────────────────────── -->
+  <section class="panel" id="panel-requests" role="tabpanel">
+    <div class="card-h" style="margin-bottom:14px">
+      <div>
+        <h2>Carriers asking for your CDL</h2>
+        <p class="lede">Each one is a separate decision. Approving one carrier tells us nothing
+           about the others, and you can withdraw permission at any time.</p>
+      </div>
+    </div>
+    <div id="req-list"><div class="empty"><span class="spin"></span></div></div>
+  </section>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="../js/config.js?v=15"></script>
+<script src="js/app.js?v=15"></script>
+<script src="js/driver.js?v=15"></script>
+</body>
+</html>

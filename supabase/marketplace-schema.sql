@@ -973,6 +973,14 @@ grant update on public.carriers to authenticated;
 grant insert on public.support_tickets to anon, authenticated;
 grant select on public.audit_log to authenticated;
 
+-- Postgres grants EXECUTE on every new function to PUBLIC, and PUBLIC is not
+-- a role you can leave out -- `anon` and `authenticated` inherit it. Revoking
+-- from those two names therefore removes nothing, which left cdl_key() (the
+-- key that decrypts every licence number and date of birth) callable by
+-- anyone holding the public anon key. Start from nothing and grant back only
+-- what the browser is meant to reach.
+revoke execute on all functions in schema public from public, anon, authenticated;
+
 grant execute on function
   public.lookup_usdot(bigint),
   public.consent_sentence(text),
@@ -993,7 +1001,12 @@ grant execute on function
   public.is_admin()
 to authenticated;
 
--- These must never be callable from the browser.
-revoke execute on function public.cdl_key()            from anon, authenticated;
-revoke execute on function public.sweep_expired_locks() from anon, authenticated;
-revoke execute on function public.audit(text, text, uuid, jsonb) from anon, authenticated;
+-- Belt and braces: these three are the ones that would hurt most, so revoke
+-- them by name as well, from PUBLIC too. cdl_key() in the wrong hands turns
+-- every stored CDL number and DOB into plaintext.
+revoke execute on function public.cdl_key()
+  from public, anon, authenticated;
+revoke execute on function public.sweep_expired_locks()
+  from public, anon, authenticated;
+revoke execute on function public.audit(text, text, uuid, jsonb)
+  from public, anon, authenticated;
