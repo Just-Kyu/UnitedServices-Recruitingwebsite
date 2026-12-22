@@ -208,6 +208,12 @@ create table if not exists public.driver_profiles (
   updated_at     timestamptz not null default now(),
   last_active_at timestamptz not null default now(),
 
+  -- TIER 2 — name travels with the licence data, because PSP requires
+  -- last name, first name, DOB, licence number and licence state together.
+  -- A carrier cannot run the check without it.
+  first_name     text,
+  last_name      text,
+
   -- TIER 3 — released only after a paid unlock
   full_name      text,
   phone          text,
@@ -232,6 +238,10 @@ create table if not exists public.driver_profiles (
 create index if not exists driver_profiles_browse_idx
   on public.driver_profiles (is_published, is_paused, last_active_at desc);
 create index if not exists driver_profiles_category_idx on public.driver_profiles (category);
+
+-- Additive, for a database where the earlier version of this file already ran.
+alter table public.driver_profiles add column if not exists first_name text;
+alter table public.driver_profiles add column if not exists last_name  text;
 
 -- TIER 2 — licence data, encrypted at rest and in its own table so no
 -- accidental `select *` elsewhere can leak it.
@@ -446,24 +456,49 @@ where d.is_published
 -- TIER 2 — CDL request, consent, and the consent-checked read
 -- ============================================================================
 
+-- The exact sentence the driver ticks. Generated from the carrier's legal
+-- name rather than typed by the carrier, so the consent can never name one
+-- company while the data goes to another. Stored verbatim on approval.
+create or replace function public.consent_sentence(p_carrier_name text)
+returns text language sql immutable as $$
+  select 'I consent that ' || coalesce(p_carrier_name, 'this carrier') ||
+         ' can use my CDL to check my Background and MVR history.';
+$$;
+
 -- Carrier asks. Guarded: verified, unblocked, holds enough credits to actually
 -- act on the answer, driver not already saturated with live grants.
 create or replace function public.request_cdl(p_driver uuid)
 returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
-  v_carrier uuid := public.my_carrier_id();
-  v_credits int;
-  v_needed  int;
-  v_live    int;
-  v_id      uuid;
+  v_carrier  uuid := public.my_carrier_id();
+  v_credits  int;
+  v_needed   int;
+  v_live     int;
+  v_today    int;
+  v_verified boolean;
+  v_id       uuid;
 begin
   if v_carrier is null then raise exception 'not a carrier'; end if;
 
-  select c.credits into v_credits
+  -- Unverified carriers CAN ask. Whether to hand a stranger your licence is
+  -- the driver's call, and the request screen shows them the verification
+  -- state plainly. Blocked carriers cannot ask at all.
+  select c.credits, (c.status = 'verified') into v_credits, v_verified
     from public.carriers c
-   where c.id = v_carrier and c.status = 'verified' and not c.is_blocked;
-  if not found then raise exception 'carrier not verified'; end if;
+   where c.id = v_carrier and not c.is_blocked;
+  if not found then raise exception 'carrier not found or blocked'; end if;
+
+  -- Volume ceiling. Consent already makes bulk collection impractical -- each
+  -- licence needs its own human to say yes -- but a job-hungry driver is a
+  -- softer gate than it looks, so cap the funnel too. Unverified carriers get
+  -- a much smaller allowance until they verify.
+  select count(*) into v_today
+    from public.cdl_requests r
+   where r.carrier_id = v_carrier and r.requested_at > now() - interval '24 hours';
+  if v_today >= (case when v_verified then 25 else 5 end) then
+    raise exception 'daily CDL request limit reached (% today)', v_today;
+  end if;
 
   select p.credits into v_needed
     from public.driver_profiles d
@@ -488,13 +523,38 @@ begin
   returning id into v_id;
 
   perform public.audit('cdl_request', 'driver', p_driver,
-    jsonb_build_object('carrier_id', v_carrier, 'request_id', v_id));
+    jsonb_build_object('carrier_id', v_carrier, 'request_id', v_id,
+                       'carrier_verified', v_verified));
   return v_id;
 end $$;
 
+-- What the driver sees when deciding. The carrier's legal name and its
+-- verification state are the whole basis of the choice, so they travel with
+-- the request -- a definer view, since drivers hold no read on `carriers`.
+create or replace view public.my_cdl_requests
+with (security_invoker = false) as
+select
+  r.id,
+  r.status,
+  r.requested_at,
+  r.expires_at,
+  c.legal_name      as carrier_name,
+  c.dba_name        as carrier_dba,
+  c.usdot           as carrier_usdot,
+  c.city            as carrier_city,
+  c.state           as carrier_state,
+  (c.status = 'verified') as carrier_verified,
+  public.consent_sentence(c.legal_name) as consent_text
+from public.cdl_requests r
+join public.carriers c on c.id = r.carrier_id
+join public.driver_profiles d on d.id = r.driver_id
+where d.user_id = auth.uid();
+
+grant select on public.my_cdl_requests to authenticated;
+
 -- Driver answers. Approval records the exact wording and expires in 30 days.
 create or replace function public.respond_cdl_request(
-  p_request uuid, p_approve boolean, p_consent_text text default null, p_ip text default null
+  p_request uuid, p_approve boolean, p_ip text default null
 ) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_driver uuid;
@@ -505,13 +565,18 @@ begin
    where r.id = p_request and d.user_id = auth.uid() and r.status = 'pending';
   if not found then raise exception 'request not found'; end if;
 
-  update public.cdl_requests
+  -- The wording is rebuilt here from the carrier on the row. A client could
+  -- otherwise post back a sentence naming a different company than the one
+  -- actually receiving the licence.
+  update public.cdl_requests r
      set status       = case when p_approve then 'approved' else 'declined' end::cdl_request_status,
          decided_at   = now(),
          expires_at   = case when p_approve then now() + interval '30 days' end,
-         consent_text = case when p_approve then p_consent_text end,
+         consent_text = case when p_approve then
+                          public.consent_sentence((select legal_name from public.carriers where id = r.carrier_id))
+                        end,
          consent_ip   = case when p_approve then p_ip end
-   where id = p_request;
+   where r.id = p_request;
 
   perform public.audit(
     case when p_approve then 'cdl_consent_granted' else 'cdl_consent_declined' end,
@@ -562,7 +627,8 @@ end $$;
 -- The ONLY way a carrier reads licence data. Re-checks consent on every call
 -- and writes an audit row each time, so access is always reconstructable.
 create or replace function public.get_driver_cdl(p_driver uuid)
-returns table (cdl_number text, dob date, issue_date date, expiry_date date, issue_state text)
+returns table (first_name text, last_name text, cdl_number text, dob date,
+               issue_date date, expiry_date date, issue_state text)
 language plpgsql security definer set search_path = public as $$
 declare v_carrier uuid := public.my_carrier_id(); v_key text := public.cdl_key();
 begin
@@ -581,10 +647,12 @@ begin
     jsonb_build_object('carrier_id', v_carrier));
 
   return query
-  select pgp_sym_decrypt(c.cdl_number_e, v_key)::text,
+  select d.first_name, d.last_name,
+         pgp_sym_decrypt(c.cdl_number_e, v_key)::text,
          pgp_sym_decrypt(c.dob_e, v_key)::date,
          c.issue_date, c.expiry_date, c.issue_state
     from public.driver_cdl c
+    join public.driver_profiles d on d.id = c.driver_id
    where c.driver_id = p_driver;
 end $$;
 
@@ -907,8 +975,9 @@ grant select on public.audit_log to authenticated;
 
 grant execute on function
   public.lookup_usdot(bigint),
+  public.consent_sentence(text),
   public.request_cdl(uuid),
-  public.respond_cdl_request(uuid, boolean, text, text),
+  public.respond_cdl_request(uuid, boolean, text),
   public.revoke_cdl_consent(uuid),
   public.set_my_cdl(text, date, date, date, text),
   public.get_my_cdl(),

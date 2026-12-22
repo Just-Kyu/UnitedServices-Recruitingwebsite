@@ -24,9 +24,9 @@ insert into carriers (id,usdot,legal_name,status,credits) values
 insert into carrier_users (carrier_id,user_id,is_owner) values
   ('aaaaaaaa-0000-0000-0000-000000000001','22222222-2222-2222-2222-222222222222',true),
   ('bbbbbbbb-0000-0000-0000-000000000002','33333333-3333-3333-3333-333333333333',true);
-insert into driver_profiles (id,user_id,full_name,phone,email,city,state,years_exp,category,equipment,routes,sap_status,desired_pay,is_published)
+insert into driver_profiles (id,user_id,first_name,last_name,full_name,phone,email,city,state,years_exp,category,equipment,routes,sap_status,desired_pay,is_published)
   values ('dddddddd-0000-0000-0000-000000000001','11111111-1111-1111-1111-111111111111',
-          'John Driver','+1-555-0100','john@x.com','Columbus','OH',3,'company_driver',
+          'John','Driver','John Driver','+1-555-0100','john@x.com','Columbus','OH',3,'company_driver',
           array['Dry Van'],array['OTR'],false,'$0.65/mi',true);
 
 \echo '=== 1. masked USDOT lookup (no raw email leaks) ==='
@@ -75,9 +75,10 @@ select 'requested' as step, :'request_id' as id;
 
 \echo '=== 8. driver consents, carrier reads CDL ==='
 set test.uid = '11111111-1111-1111-1111-111111111111';
-select respond_cdl_request(:'request_id', true, 'I agree to share my CDL info with CARRIER A LLC to check my MVR and PSP.', '203.0.113.9');
+select respond_cdl_request(:'request_id', true, '203.0.113.9');
+select consent_text from cdl_requests where id = :'request_id';
 set test.uid = '22222222-2222-2222-2222-222222222222';
-select cdl_number, dob, expiry_date, issue_state from get_driver_cdl('dddddddd-0000-0000-0000-000000000001');
+select first_name, last_name, cdl_number, dob, issue_state from get_driver_cdl('dddddddd-0000-0000-0000-000000000001');
 
 \echo '=== 9. a DIFFERENT carrier still cannot read it ==='
 set test.uid = '33333333-3333-3333-3333-333333333333';
@@ -144,3 +145,48 @@ do $$ begin perform cdl_key(); raise exception 'SECURITY FAIL: anon read cdl_key
 \echo '=== 18. audit trail ==='
 reset role;
 select action, target_type from audit_log order by id;
+
+\echo '=== 19. UNVERIFIED carrier may request — the driver decides ==='
+reset role;
+insert into auth.users (id,email) values ('55555555-5555-5555-5555-555555555555','unverified@x.com');
+insert into profiles (id,role) values ('55555555-5555-5555-5555-555555555555','carrier');
+insert into carriers (id,usdot,legal_name,status,credits)
+  values ('cccccccc-0000-0000-0000-000000000003',333333,'SKETCHY HAULING LLC','unverified',100);
+insert into carrier_users (carrier_id,user_id,is_owner)
+  values ('cccccccc-0000-0000-0000-000000000003','55555555-5555-5555-5555-555555555555',true);
+set role authenticated; set test.uid = '55555555-5555-5555-5555-555555555555';
+select request_cdl('dddddddd-0000-0000-0000-000000000001') is not null as unverified_can_ask;
+
+\echo '=== 20. driver sees WHO is asking and whether they are verified ==='
+set test.uid = '11111111-1111-1111-1111-111111111111';
+select carrier_name, carrier_usdot, carrier_verified, status from my_cdl_requests order by carrier_name;
+
+\echo '=== 21. consent sentence names the real carrier, not client input ==='
+select consent_text from my_cdl_requests where carrier_name = 'SKETCHY HAULING LLC';
+
+\echo '=== 22. unverified carriers hit the 5/day ceiling ==='
+reset role;
+insert into auth.users (id)
+select ('ffffffff-0000-0000-0000-00000000000'||g)::uuid from generate_series(1,6) g;
+insert into driver_profiles (id,user_id,first_name,last_name,city,state,years_exp,category,is_published)
+select ('eeeeeeee-0000-0000-0000-00000000000'||g)::uuid,
+       ('ffffffff-0000-0000-0000-00000000000'||g)::uuid, 'D'||g, 'Test',
+       'Dallas','TX',2,'company_driver',true
+  from generate_series(1,6) g;
+set role authenticated; set test.uid = '55555555-5555-5555-5555-555555555555';
+-- ids are hardcoded: a carrier cannot list drivers (test 4), so the loop
+-- cannot discover them. One request was already spent in test 19.
+do $$
+declare g int; n int := 0;
+begin
+  for g in 1..6 loop
+    begin
+      perform request_cdl(('eeeeeeee-0000-0000-0000-00000000000'||g)::uuid);
+      n := n + 1;
+    exception when others then
+      raise notice 'PASS: capped after % more requests, total % (%)', n, n + 1, sqlerrm;
+      return;
+    end;
+  end loop;
+  raise exception 'SECURITY FAIL: no daily cap, made % extra requests', n;
+end $$;

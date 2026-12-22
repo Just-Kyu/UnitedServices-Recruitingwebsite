@@ -31,7 +31,7 @@ the `anon` / `authenticated` / `service_role` roles.
 | 4 | A carrier gets **zero rows** from `driver_profiles` directly |
 | 5 | Tier 2 read fails with no consent |
 | 6 | Harvesting guard: CDL request refused when credits < reveal price |
-| 7–8 | With credits, request → driver consents → carrier reads the licence |
+| 7–8 | With credits, request → driver consents → carrier reads the licence **including the name**, which PSP requires |
 | 9 | A *different* carrier still cannot read it |
 | 10 | Tier 3: contact hidden before payment |
 | 11 | Unlock debits exactly the category price and writes the ledger |
@@ -42,6 +42,10 @@ the `anon` / `authenticated` / `service_role` roles.
 | 16 | The first carrier **keeps** the contact details after release |
 | 17 | anon is denied `driver_profiles`, `driver_search` and `cdl_key()` |
 | 18 | Every tier crossing lands in `audit_log` |
+| 19 | An **unverified** carrier may request — the driver decides |
+| 20 | The driver sees who is asking, their USDOT, and whether they're verified |
+| 21 | The consent sentence names the real carrier, not client-supplied text |
+| 22 | An unverified carrier is capped at 5 CDL requests a day |
 
 Re-running `marketplace-schema.sql` over a populated database is also checked:
 it must not error, drop data, or duplicate the seeded price rows.
