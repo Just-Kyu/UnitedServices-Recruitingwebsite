@@ -72,21 +72,9 @@ create policy company_leads_admin_all on public.company_leads for all to authent
 grant select, update, delete on public.driver_leads, public.company_leads to authenticated;
 
 -- ============================ seed ============================
--- A few starter listings so the boards aren't empty before you add your own.
-insert into public.offers (company, location, route, equipment, pay, tags, badge) values
-  ('Cardinal Freightways', 'Columbus, OH', 'OTR',      'Dry Van', '$0.62/mi', array['CDL-A','2+ yrs','No-touch'],   'Hiring now'),
-  ('Ironwood Carriers',    'Dallas, TX',   'Regional',  'Flatbed', '$1,500/wk', array['CDL-A','Home weekends'],       'Hiring now'),
-  ('Summit Hauling Co.',   'Phoenix, AZ',  'OTR',       'Dry Van', 'Paid CDL',  array['No experience','Training'],    'Paid CDL'),
-  ('Polar Line Logistics', 'Chicago, IL',  'OTR',       'Reefer',  '$0.64/mi',  array['CDL-A','$5k sign-on'],         'Hiring now'),
-  ('Meridian Transport',   'Atlanta, GA',  'Regional',  'Dry Van', '$1,450/wk', array['CDL-A','SAP friendly'],        'Hiring now'),
-  ('Crossroads Express',   'Newark, NJ',   'Local',     'Dry Van', '$26/hr',    array['CDL-A','Home daily'],          'Hiring now')
-on conflict do nothing;
-
-insert into public.drivers (handle, location, cdl_class, years, exp_level, equipment, route, clearance) values
-  ('Driver #1042', 'Dallas, TX',     'CDL-A', '3 yrs',  'mid', 'Flatbed', 'OTR',      'SAP-cleared'),
-  ('Driver #1058', 'Columbus, OH',   'CDL-A', '7 yrs',  'sr',  'Reefer',  'Regional', 'Clean record'),
-  ('Driver #1071', 'Newark, NJ',     'CDL-A', '2 yrs',  'mid', 'Dry Van', 'Local',    'SAP-cleared'),
-  ('Driver #1085', 'Houston, TX',    'CDL-A', '11 yrs', 'sr',  'Tanker',  'OTR',      'Clean record'),
-  ('Driver #1104', 'Chicago, IL',    'CDL-A', '1 yr',   'mid', 'Reefer',  'OTR',      'SAP-cleared'),
-  ('Driver #1118', 'Charlotte, NC',  'CDL-A', 'New',    'no',  'Dry Van', 'Regional', 'Clean record')
-on conflict do nothing;
+-- Intentionally none. This file used to seed ten invented carriers
+-- ("Cardinal Freightways", "Polar Line Logistics", ...) and six invented
+-- drivers so the boards would not look empty. They shipped to production and
+-- were visible on the live site. A platform selling verified carriers cannot
+-- advertise fictional ones, so the boards now start empty and fill with real
+-- rows from the admin portal.
