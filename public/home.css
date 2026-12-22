@@ -399,7 +399,13 @@
 .offer-card .oc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
 .offer-card .oc-co { font-family: var(--font-display); font-weight: 700; font-size: 18px; color: var(--fg); }
 .offer-card .oc-loc { font-family: var(--font-mono); font-size: 11px; color: var(--fg-2); margin-top: 4px; letter-spacing: 0.05em; }
-.offer-card .oc-pay { font-family: var(--font-display); font-weight: 800; font-size: 20px; color: var(--fg); white-space: nowrap; letter-spacing: -0.02em; }
+.offer-card .oc-head { min-width: 0; flex: 1 1 auto; }
+.offer-card .oc-pay { font-family: var(--font-display); font-weight: 800; font-size: 20px; color: var(--fg); letter-spacing: -0.02em;
+  flex: 0 1 auto; max-width: 58%; text-align: right; line-height: 1.2; overflow-wrap: break-word; }
+/* carrier-entered pay is free text ("90% - 11k avg gross"); step the size
+   down so a long value wraps tidily instead of squeezing the company name */
+.offer-card .oc-pay.is-long { font-size: 15px; font-weight: 700; }
+.offer-card .oc-pay.is-xlong { font-size: 13px; font-weight: 700; }
 .offer-card .oc-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
 .offer-card .oc-meta span { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--glass-line); color: var(--fg-2); }
 .offer-card .oc-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 16px; border-top: 1px solid var(--glass-line); }

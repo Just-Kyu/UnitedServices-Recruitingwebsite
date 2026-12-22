@@ -21,11 +21,11 @@
 <meta property="og:description" content="We match reliable CDL drivers with top US carriers that are hiring right now.">
 <meta property="og:image" content="assets/logo-full.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=13">
-<link rel="icon" type="image/png" sizes="any" href="assets/logo-chrome.png?v=13">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=14">
+<link rel="icon" type="image/png" sizes="any" href="assets/logo-chrome.png?v=14">
 <link rel="apple-touch-icon" href="assets/logo-chrome.png">
-<link rel="stylesheet" href="styles.css?v=13">
-<link rel="stylesheet" href="home.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
+<link rel="stylesheet" href="home.css?v=14">
 </head>
 <body class="loading">
 
@@ -369,7 +369,7 @@
         <div class="hero-stats reveal" data-d="4">
           <div class="hero-stat"><div class="v"><span data-count="50">50</span>+</div><div class="k">Carrier partners</div></div>
           <div class="hero-stat"><div class="v"><span data-count="48">48</span></div><div class="k">States covered</div></div>
-          <div class="hero-stat"><div class="v"><span data-count="90">90</span>+</div><div class="k">Live openings</div></div>
+          <div class="hero-stat" id="hero-openings-stat" hidden style="display:none"><div class="v"><span id="hero-openings-num">0</span></div><div class="k">Live openings</div></div>
         </div>
       </div>
     </div>
@@ -859,39 +859,10 @@
     <div class="sec-head reveal">
       <span class="eyebrow"><span class="num">05</span>&nbsp;/&nbsp;Live openings</span>
       <h2>A few of the offers<br>on the board today.</h2>
-      <p>Sample openings filtered by equipment, route, pay and experience level. New roles are added daily.</p>
+      <p>Live roles posted by carriers hiring right now — filtered by equipment, route, pay and experience. The full board is on the <a href="offers.html">offers page</a>.</p>
     </div>
     <div class="offers-grid" id="home-offers-grid">
-      <div class="card offer-card edge-top reveal" data-d="1">
-        <div class="oc-top"><div><div class="oc-co">Cardinal Freightways</div><div class="oc-loc">Columbus, OH · OTR</div></div><div class="oc-pay">$0.62<span style="font-size:13px">/mi</span></div></div>
-        <div class="oc-meta"><span>Dry Van</span><span>CDL-A</span><span>2+ yrs</span></div>
-        <div class="oc-foot"><span class="pill live"><span class="dot"></span>Hiring now</span><a href="apply.html">Apply<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
-      </div>
-      <div class="card offer-card edge-top reveal" data-d="2">
-        <div class="oc-top"><div><div class="oc-co">Ironwood Carriers</div><div class="oc-loc">Dallas, TX · Regional</div></div><div class="oc-pay">$1,500<span style="font-size:13px">/wk</span></div></div>
-        <div class="oc-meta"><span>Flatbed</span><span>CDL-A</span><span>Home weekends</span></div>
-        <div class="oc-foot"><span class="pill live"><span class="dot"></span>Hiring now</span><a href="apply.html">Apply<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
-      </div>
-      <div class="card offer-card edge-top reveal" data-d="3">
-        <div class="oc-top"><div><div class="oc-co">Summit Hauling Co.</div><div class="oc-loc">Phoenix, AZ · OTR</div></div><div class="oc-pay">Paid<span style="font-size:13px"> CDL</span></div></div>
-        <div class="oc-meta"><span>Dry Van</span><span>No experience</span><span>Training</span></div>
-        <div class="oc-foot"><span class="pill live"><span class="dot"></span>Hiring now</span><a href="apply.html">Apply<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
-      </div>
-      <div class="card offer-card edge-top reveal" data-d="1">
-        <div class="oc-top"><div><div class="oc-co">Polar Line Logistics</div><div class="oc-loc">Chicago, IL · OTR</div></div><div class="oc-pay">$0.64<span style="font-size:13px">/mi</span></div></div>
-        <div class="oc-meta"><span>Reefer</span><span>CDL-A</span><span>$5k sign-on</span></div>
-        <div class="oc-foot"><span class="pill live"><span class="dot"></span>Hiring now</span><a href="apply.html">Apply<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
-      </div>
-      <div class="card offer-card edge-top reveal" data-d="2">
-        <div class="oc-top"><div><div class="oc-co">Meridian Transport</div><div class="oc-loc">Atlanta, GA · Regional</div></div><div class="oc-pay">$1,450<span style="font-size:13px">/wk</span></div></div>
-        <div class="oc-meta"><span>Dry Van</span><span>SAP friendly</span><span>CDL-A</span></div>
-        <div class="oc-foot"><span class="pill live"><span class="dot"></span>Hiring now</span><a href="apply.html">Apply<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
-      </div>
-      <div class="card offer-card edge-top reveal" data-d="3">
-        <div class="oc-top"><div><div class="oc-co">Crossroads Express</div><div class="oc-loc">Newark, NJ · Local</div></div><div class="oc-pay">$26<span style="font-size:13px">/hr</span></div></div>
-        <div class="oc-meta"><span>Dry Van</span><span>CDL-A</span><span>Home daily</span></div>
-        <div class="oc-foot"><span class="pill live"><span class="dot"></span>Hiring now</span><a href="apply.html">Apply<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
-      </div>
+      <div class="board-empty"><div class="t">Loading openings&hellip;</div><div>Pulling the live board.</div></div>
     </div>
   </div>
 </section>
@@ -932,7 +903,7 @@
           <h3>We match you.</h3>
           <p class="how-step-lead">A real recruiter — not an algorithm — pairs your profile with carriers actively hiring right now.</p>
           <ul class="how-step-list">
-            <li><b>Same day</b> A recruiter reviews your profile against 640+ live openings across our 120+ carrier partners.</li>
+            <li><b>Same day</b> A recruiter reviews your profile against every live opening on the board.</li>
             <li><b>Within 24 hours</b> You get matched offers with pay, lanes, home time and start dates spelled out.</li>
             <li><b>Compare side by side</b> Pick 2–4 fits, ask any question — we'll answer with no pressure.</li>
           </ul>
@@ -1012,7 +983,7 @@
   </div>
 </footer>
 
-<script src="js/site.js?v=13"></script>
+<script src="js/site.js?v=14"></script>
 <script>
 // Desktop gets the 3D truck; mobile gets the route map and skips ~750 KB of
 // three.js + GLB entirely. Scripts load in sequence (each depends on the last).
@@ -1022,7 +993,7 @@
     'https://unpkg.com/three@0.147.0/build/three.min.js',
     'https://unpkg.com/three@0.147.0/examples/js/loaders/GLTFLoader.js',
     'https://unpkg.com/three@0.147.0/examples/js/libs/meshopt_decoder.js',
-    'js/hero3d.js?v=13'
+    'js/hero3d.js?v=14'
   ];
   (function next(i) {
     if (i >= files.length) return;
@@ -1033,8 +1004,8 @@
   })(0);
 })();
 </script>
-<script src="js/matcher.js?v=13"></script>
-<script src="js/equip.js?v=13"></script>
+<script src="js/matcher.js?v=14"></script>
+<script src="js/equip.js?v=14"></script>
 <script>
 // Route map hero→background hand-off: bright and big at the top of the page,
 // dimmed ambient layer once you scroll. CSS transition does the easing; this
@@ -1053,7 +1024,8 @@
 </script>
 <!-- Live offers: replace the sample cards with real admin-published offers if any exist -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="js/config.js?v=13"></script>
+<script src="js/config.js?v=14"></script>
+<script src="js/home-offers.js?v=14"></script>
 <script>
 (function () {
   var sb = window.usrSupabase, grid = document.getElementById('home-offers-grid');

@@ -94,7 +94,8 @@
     }
     grid.innerHTML = list.map(function (o) {
       var loc = [o.location, o.route].filter(Boolean).map(escapeHtml).join(' · ') || postedAgo(o.created_at);
-      var tags = (o.tags && o.tags.length ? o.tags : [o.equipment].filter(Boolean))
+      var safe = window.usrSafeTags ? window.usrSafeTags(o.tags) : (o.tags || []);
+      var tags = (safe.length ? safe : [o.equipment].filter(Boolean))
         .map(function (t) { return '<span>' + escapeHtml(t) + '</span>'; }).join('');
       var pay = o.pay ? '<div class="dc-line"><span class="lab">Pay</span><span class="val" style="color:var(--steel-hi)">' + escapeHtml(o.pay) + '</span></div>' : '';
       var eqLine = o.equipment ? '<div class="dc-line"><span class="lab">Equipment</span><span class="val">' + escapeHtml(o.equipment) + '</span></div>' : '';

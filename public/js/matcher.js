@@ -1,4 +1,14 @@
-/* United Services Recruiting — "Do we have a job for you?" matcher */
+/* United Services Recruiting — "Do we have a job for you?" matcher
+ *
+ * Counts and shows REAL offers from the Supabase `offers` table. There is
+ * no sample pool and no hardcoded opening counts: if nothing on the board
+ * matches, the matcher says so and routes the driver to a profile instead
+ * of inventing carriers.
+ *
+ * js/home-offers.js performs the single fetch and republishes the rows on
+ * the `usr:offers` event (and window.usrOffers), so the page hits Supabase
+ * once for both the openings strip and this widget.
+ */
 (function () {
   'use strict';
   var chipsEl = document.getElementById('matcher-chips');
@@ -6,35 +16,48 @@
   if (!chipsEl || !resultEl) return;
   var reduce = (window.USR && window.USR.reduce);
 
-  // each situation: key, label, tags it matches against the offer pool, openings weight
+  // Each situation maps to a predicate over a real offer row.
   var CHIPS = [
-    { key: 'sap',  label: "I'm an SAP driver",   tags: ['sap'],      n: 38,  msg: 'We have a job for you.' },
-    { key: 'noexp',label: 'I have no experience', tags: ['noexp'],    n: 52,  msg: 'We have a job for you.' },
-    { key: 'cdla', label: "I'm CDL-A",            tags: ['cdla'],     n: 214, msg: 'We have a job for you.' },
-    { key: 'flat', label: 'I want flatbed loads', tags: ['flatbed'],  n: 47,  msg: "We've got the offer." },
-    { key: 'reefer',label: 'I run reefer',        tags: ['reefer'],   n: 41,  msg: 'We have a job for you.' },
-    { key: 'dry',  label: 'I run dry van',        tags: ['dryvan'],   n: 63,  msg: 'We have a job for you.' },
-    { key: 'oo',   label: "I'm an owner-operator",tags: ['owner'],    n: 29,  msg: "We've got the offer." },
-    { key: 'otr',  label: 'I need OTR',           tags: ['otr'],      n: 88,  msg: 'We have a job for you.' },
-    { key: 'reg',  label: 'I want Regional',      tags: ['regional'], n: 57,  msg: 'We have a job for you.' },
-    { key: 'local',label: 'I want Local / home daily', tags: ['local'], n: 34, msg: 'We have a job for you.' }
+    { key: 'sap',    label: "I'm an SAP driver",          test: function (o) { return hasTag(o, /\bsap\b/i); } },
+    { key: 'noexp',  label: 'I have no experience',       test: function (o) { return hasTag(o, /no[\s-]?exp|entry[\s-]?level|trainee|student|paid cdl|training/i); } },
+    { key: 'cdla',   label: "I'm CDL-A",                  test: function (o) { return hasTag(o, /cdl[\s-]*a\b/i); } },
+    { key: 'flat',   label: 'I want flatbed loads',       test: function (o) { return isEq(o, 'Flatbed'); } },
+    { key: 'reefer', label: 'I run reefer',               test: function (o) { return isEq(o, 'Reefer'); } },
+    { key: 'dry',    label: 'I run dry van',              test: function (o) { return isEq(o, 'Dry Van'); } },
+    { key: 'oo',     label: "I'm an owner-operator",      test: function (o) { return hasTag(o, /owner|o\/o|lease/i) || isEq(o, 'Power Only'); } },
+    { key: 'otr',    label: 'I need OTR',                 test: function (o) { return isRoute(o, 'OTR'); } },
+    { key: 'reg',    label: 'I want Regional',            test: function (o) { return isRoute(o, 'Regional'); } },
+    { key: 'local',  label: 'I want Local / home daily',  test: function (o) { return isRoute(o, 'Local'); } }
   ];
 
-  // sample live offers pool
-  var OFFERS = [
-    { co: 'Cardinal Freightways', eq: 'Dry Van',  route: 'OTR',      pay: '$0.62/mi', tag: ['dryvan','otr','cdla'], note: 'No-touch · 2,800 mi/wk' },
-    { co: 'Ironwood Carriers',    eq: 'Flatbed',  route: 'Regional', pay: '$1,500/wk', tag: ['flatbed','regional','cdla'], note: 'Home weekends' },
-    { co: 'Polar Line Logistics', eq: 'Reefer',   route: 'OTR',      pay: '$0.64/mi', tag: ['reefer','otr','cdla'], note: 'Sign-on $5k' },
-    { co: 'Meridian Transport',   eq: 'Dry Van',  route: 'Regional', pay: '$1,450/wk', tag: ['dryvan','regional','sap','cdla'], note: 'SAP friendly' },
-    { co: 'Summit Hauling Co.',   eq: 'Dry Van',  route: 'OTR',      pay: 'Paid CDL', tag: ['noexp','dryvan','otr'], note: 'No experience · training' },
-    { co: 'Granite State Lines',  eq: 'Flatbed',  route: 'OTR',      pay: '$0.66/mi', tag: ['flatbed','otr','cdla'], note: 'Tarp pay +$50' },
-    { co: 'Harbor Point Freight', eq: 'Reefer',   route: 'Regional', pay: '$1,520/wk', tag: ['reefer','regional','sap'], note: 'SAP cleared OK' },
-    { co: 'Crossroads Express',   eq: 'Dry Van',  route: 'Local',    pay: '$26/hr', tag: ['dryvan','local','cdla'], note: 'Home daily' },
-    { co: 'Big Sky Bulk',         eq: 'Power Only',route: 'OTR',     pay: '78% gross', tag: ['owner','otr'], note: 'Owner-operator' },
-    { co: 'Liberty Roadways',     eq: 'Reefer',   route: 'Local',    pay: '$27/hr', tag: ['reefer','local','cdla'], note: 'Home daily · NE' }
-  ];
-
+  var OFFERS = [];
+  var loaded = false;
   var selected = new Set();
+
+  function fields(o) {
+    var out = [];
+    if (o.tags && o.tags.length) {
+      out = out.concat(window.usrSafeTags ? window.usrSafeTags(o.tags) : o.tags);
+    }
+    ['equipment', 'route', 'pay', 'badge', 'notes'].forEach(function (k) {
+      if (o[k]) out.push(o[k]);
+    });
+    return out.join(' ');
+  }
+  function hasTag(o, re) { return re.test(fields(o)); }
+  function isEq(o, eq) {
+    var v = String(o.equipment || '');
+    return v === eq || v === 'Mixed fleet';
+  }
+  function isRoute(o, r) {
+    return String(o.route || '') === r;
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
 
   // build chips
   CHIPS.forEach(function (c) {
@@ -55,56 +78,67 @@
   });
 
   function matchOffers() {
-    if (selected.size === 0) return [];
-    var keys = Array.from(selected);
-    var tagset = new Set();
-    CHIPS.forEach(function (c) { if (selected.has(c.key)) c.tags.forEach(function (t) { tagset.add(t); }); });
-    // offer matches if it shares at least one selected tag
-    return OFFERS.filter(function (o) { return o.tag.some(function (t) { return tagset.has(t); }); });
+    if (!selected.size) return [];
+    var tests = CHIPS.filter(function (c) { return selected.has(c.key); }).map(function (c) { return c.test; });
+    return OFFERS.filter(function (o) {
+      return tests.some(function (t) { try { return t(o); } catch (e) { return false; } });
+    });
   }
 
-  function totalOpenings() {
-    var sum = 0;
-    CHIPS.forEach(function (c) { if (selected.has(c.key)) sum += c.n; });
-    // de-emphasize pure addition: blend
-    return sum;
+  function shellEmpty() {
+    resultEl.classList.remove('yes');
+    resultEl.innerHTML = '<div class="mr-empty"><div class="mr-empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h12"/></svg></div><p class="mr-empty-t">Select what describes you.</p><p class="mr-empty-s">Pick one or more \u2014 we\u2019ll show how many live openings match right now.</p></div>';
   }
 
-  var lastCount = 0;
+  // No match is a real outcome, not a failure to hide.
+  function shellNoMatch() {
+    resultEl.classList.remove('yes');
+    resultEl.innerHTML =
+      '<div class="mr-empty">' +
+        '<div class="mr-empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg></div>' +
+        '<p class="mr-empty-t">' + (loaded ? 'Nothing on the board matches that yet.' : 'Checking the board\u2026') + '</p>' +
+        '<p class="mr-empty-s">' + (loaded
+          ? 'New offers post as carriers join. Create your profile and we\u2019ll call you the moment one lands.'
+          : 'One moment \u2014 pulling live openings.') + '</p>' +
+        (loaded ? '<a class="btn btn-steel mr-cta" href="apply.html" style="margin-top:18px">Create my profile</a>' : '') +
+      '</div>';
+  }
+
   function render() {
-    if (selected.size === 0) {
-      resultEl.classList.remove('yes');
-      resultEl.innerHTML = '<div class="mr-empty"><div class="mr-empty-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h12"/></svg></div><p class="mr-empty-t">Select what describes you.</p><p class="mr-empty-s">Pick one or more — we\'ll show how many live openings match right now.</p></div>';
-      lastCount = 0;
-      return;
-    }
+    if (!selected.size) { shellEmpty(); return; }
     var offers = matchOffers();
-    var count = totalOpenings();
-    var firstChip = CHIPS.find(function (c) { return selected.has(c.key); });
-    var headline = selected.size === 1 ? firstChip.msg : 'Yes — we have offers for you.';
+    if (!offers.length) { shellNoMatch(); return; }
+
+    var count = offers.length;
+    var headline = count === 1 ? 'Yes \u2014 we have a job for you.' : 'Yes \u2014 we have offers for you.';
 
     resultEl.classList.add('yes');
     resultEl.innerHTML =
       '<div class="mr-top">' +
         '<span class="pill live"><span class="dot"></span>Live openings</span>' +
-        '<div class="mr-count"><span class="mr-num" id="mr-num">0</span><span class="mr-unit">matches</span></div>' +
+        '<div class="mr-count"><span class="mr-num" id="mr-num">0</span><span class="mr-unit">' + (count === 1 ? 'match' : 'matches') + '</span></div>' +
         '<h3 class="mr-head chrome-text">' + headline + '</h3>' +
       '</div>' +
       '<div class="mr-offers">' +
         offers.slice(0, 4).map(function (o) {
-          return '<div class="mr-offer"><div class="mr-offer-h"><b>' + o.co + '</b><span class="mr-pay">' + o.pay + '</span></div>' +
-            '<div class="mr-offer-tags"><span>' + o.eq + '</span><span>' + o.route + '</span></div>' +
-            '<div class="mr-offer-note">' + o.note + '</div></div>';
+          var st = window.usrSafeTags ? window.usrSafeTags(o.tags) : (o.tags || []);
+          var note = o.notes || (st.length ? st.slice(0, 2).join(' \u00b7 ') : '');
+          return '<div class="mr-offer"><div class="mr-offer-h"><b>' + esc(o.company || 'Verified carrier') + '</b>' +
+            (o.pay ? '<span class="mr-pay">' + esc(o.pay) + '</span>' : '') + '</div>' +
+            '<div class="mr-offer-tags">' +
+              (o.equipment ? '<span>' + esc(o.equipment) + '</span>' : '') +
+              (o.route ? '<span>' + esc(o.route) + '</span>' : '') +
+            '</div>' +
+            (note ? '<div class="mr-offer-note">' + esc(note) + '</div>' : '') +
+          '</div>';
         }).join('') +
       '</div>' +
       '<a class="btn btn-steel btn-lg mr-cta" href="apply.html" data-magnetic="0.3">Apply now<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>';
 
     var numEl = document.getElementById('mr-num');
-    if (window.USR) window.USR.animateCount(numEl, count, 900, function (v) { return v.toLocaleString(); });
+    if (window.USR && window.USR.animateCount) window.USR.animateCount(numEl, count, 900, function (v) { return v.toLocaleString(); });
     else numEl.textContent = count;
-    lastCount = count;
 
-    // re-bind magnetic on the new CTA
     if (window.USR && window.USR.fine && !reduce) {
       var cta = resultEl.querySelector('[data-magnetic]');
       if (cta) {
@@ -113,6 +147,15 @@
       }
     }
   }
+
+  function adopt(rows) {
+    OFFERS = rows || [];
+    loaded = true;
+    render();
+  }
+
+  if (window.usrOffers) adopt(window.usrOffers);
+  else document.addEventListener('usr:offers', function (e) { adopt(e.detail); });
 
   render();
 })();

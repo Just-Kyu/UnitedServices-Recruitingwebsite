@@ -26,3 +26,28 @@ window.USR_CONFIG = {
     return prefix + '-' + Math.floor(100000 + Math.random() * 899999);
   };
 })();
+
+/* Protected-class guard.
+ *
+ * Carrier-submitted offer tags are free text, and some carriers type
+ * hiring criteria that are unlawful to advertise in the US: sex ("Men
+ * only"), age ("age: 25-60"), religion, national origin, marital status.
+ * Publishing those on a job board is a Title VII / ADEA exposure for the
+ * platform, not just the carrier. Strip them at render time on every
+ * surface. This is a backstop — they should also be rejected at entry in
+ * the admin form and cleaned out of existing rows.
+ */
+window.USR_BANNED_TAG = new RegExp([
+  '\\bage\\b',
+  '\\b(men|man|male|males|women|woman|female|females|guys|ladies)\\b',
+  '\\b(christian|muslim|jewish|catholic|hindu)\\b',
+  '\\b(married|single|unmarried|divorced)\\b',
+  '\\b(white|black|asian|hispanic|latino|caucasian)\\b',
+  '\\b(russian|ukrainian|uzbek|indian|mexican|polish)\\s*(only|preferred|drivers)?\\b',
+  '\\bno\\s+(kids|children|family)\\b'
+].join('|'), 'i');
+
+window.usrSafeTags = function (tags) {
+  if (!tags || !tags.length) return [];
+  return tags.filter(function (t) { return !window.USR_BANNED_TAG.test(String(t)); });
+};
