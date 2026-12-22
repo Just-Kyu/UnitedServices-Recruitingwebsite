@@ -4,7 +4,10 @@ Run these once, in order. Nothing here touches the live marketing site.
 
 ## 1. Run the schema
 
-Supabase → SQL Editor → New query → paste all of `supabase/marketplace-schema.sql` → Run.
+Supabase → SQL Editor → New query → run these two, in order:
+
+1. `supabase/marketplace-schema.sql` — tables, tier rules, RLS
+2. `supabase/marketplace-carriers.sql` — carrier registration and verification
 
 It is safe to re-run; every statement is `if not exists` / `create or replace`,
 and re-running will not duplicate the seeded prices or drop data.
@@ -86,11 +89,27 @@ select cron.schedule('sweep-locks', '*/15 * * * *', 'select public.sweep_expired
 Or call it from a Cloudflare Pages Function on a cron trigger using the
 service-role key. It is deliberately not callable from the browser.
 
-## 7. Verify it works
+## 7. Set the Worker secrets
 
-Before trusting any of this, run the suite in `supabase/tests/` against a
-local Postgres. It checks all three tiers, the harvesting guard, exclusivity,
-the 48-hour release and that anon can reach nothing.
+The verification email is sent by `worker/index.js`, because the one-time code
+is minted by `issue_verification_code()`, which is revoked from the browser.
+Only the service-role key can reach it, and that key must never be in a page.
+
+```bash
+wrangler secret put SUPABASE_SERVICE_KEY   # Supabase → Settings → API → service_role
+wrangler secret put RESEND_API_KEY         # resend.com → API Keys
+```
+
+`SUPABASE_URL` and `MAIL_FROM` are plain vars in `wrangler.jsonc`. Until all
+four are set, the endpoint returns 503 and the carrier is pointed at the phone
+path instead of failing silently.
+
+## 8. Verify it works
+
+Before trusting any of this, run both suites in `supabase/tests/` against a
+local Postgres. They check all three tiers, the harvesting guard, exclusivity,
+the 48-hour release, carrier registration and verification, and that anon can
+reach nothing.
 
 ---
 
@@ -104,6 +123,12 @@ the 48-hour release and that anon can reach nothing.
 - **It does not charge for a CDL request.** The gate is a credit balance
   covering the reveal price, so a harvester needs a real card and a real
   transaction before asking for a single licence number.
+- **Card payment is not connected.** The credit packs render and the prices
+  are real, but the buy button says so rather than pretending. Stripe is the
+  last piece before launch.
+- **It does not email drivers when a carrier asks for their CDL.** They have to
+  open the portal to see the request. Drivers do not check this site daily, so
+  this matters more than it sounds and is the next thing worth building.
 - **It does not replace the carrier's own FCRA paperwork.** The consent stored
   in `cdl_requests.consent_text` is the driver authorising *this platform* to
   pass their licence details to *that carrier*. The carrier still owes its own

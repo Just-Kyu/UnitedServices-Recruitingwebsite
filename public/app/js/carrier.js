@@ -1,0 +1,645 @@
+/* Carrier portal.
+ *
+ * Walks the three steps in order: browse what is free, ask for the licence and
+ * wait for the driver, then pay only once your own checks have come back.
+ * Every tier boundary is re-checked in Postgres, so nothing here is load
+ * bearing for security — it exists to make the order obvious and the costs
+ * honest.
+ */
+(function () {
+  'use strict';
+  var A = window.USR, sb = A.sb;
+
+  var EQUIPMENT = ['Dry Van', 'Reefer', 'Flatbed', 'Step Deck', 'Power Only',
+                   'Tanker', 'Car Hauler', 'Conestoga', 'Hotshot'];
+  var ROUTES    = ['OTR', 'Regional', 'Local', 'Dedicated'];
+
+  var carrier = null;
+  var prices  = {};
+
+  function verified() { return carrier && carrier.status === 'verified'; }
+  function money(c) { return '$' + (c / 100).toFixed(c % 100 ? 2 : 0); }
+
+  /* ════════════════════ onboarding ════════════════════ */
+
+  function showOnboard() {
+    A.one('#onboard').hidden = false;
+    A.one('#portal').hidden = true;
+  }
+
+  A.one('#f-usdot').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var n = parseInt(String(A.one('#o-usdot').value).replace(/\D/g, ''), 10);
+    var btn = A.one('#o-look');
+    A.one('#o-found').innerHTML = '';
+    if (!n) { A.say('#usdot-msg', 'Enter your USDOT number.', 'warn'); return; }
+
+    A.busy(btn, true, 'Looking up');
+    A.say('#usdot-msg', '');
+    A.rpc('lookup_usdot', { p_usdot: n }).then(function (rows) {
+      A.busy(btn, false);
+      var f = rows && rows[0];
+
+      if (!f) {
+        A.one('#o-found').innerHTML =
+          '<div class="card" style="margin-top:14px">' +
+          '<div class="note warn"><b>USDOT ' + A.esc(n) + ' is not in our copy of the FMCSA census.</b> ' +
+          'That usually means the number is mistyped, or the carrier is newer than our last sync. ' +
+          'You can still register and verify by phone.</div>' +
+          '<div class="btn-row"><button class="b" id="o-anyway">Register anyway</button></div></div>';
+        A.one('#o-anyway').addEventListener('click', function () { register(n, this); });
+        return;
+      }
+
+      if (f.already_registered) {
+        A.say('#usdot-msg',
+          'USDOT ' + n + ' is already registered. Tap Register to open a support ticket — ' +
+          'we will contact you to sort out access.', 'warn');
+      }
+
+      var where = [f.city, f.state].filter(Boolean).join(', ');
+      A.one('#o-found').innerHTML =
+        '<div class="card" style="margin-top:14px">' +
+          '<h2>' + A.esc(f.legal_name) + '</h2>' +
+          (f.dba_name ? '<p class="lede">Doing business as ' + A.esc(f.dba_name) + '</p>' : '') +
+          '<div class="dl">' +
+            '<div><dt>USDOT</dt><dd>' + A.esc(f.usdot) + '</dd></div>' +
+            (where ? '<div><dt>Address on file</dt><dd>' + A.esc(where) + '</dd></div>' : '') +
+            (f.status ? '<div><dt>FMCSA status</dt><dd>' + A.esc(f.status) + '</dd></div>' : '') +
+            '<div><dt>Verification email</dt><dd>' +
+              (f.has_email ? A.esc(f.masked_email) : 'none on file') + '</dd></div>' +
+          '</div>' +
+          (f.has_email
+            ? '<p class="hint">We will send a code to that address. It is the one FMCSA has ' +
+              'on file for this USDOT — we never show it in full, and we cannot change it.</p>'
+            : '<div class="note warn"><b>No address on file.</b> Around a third of carriers ' +
+              'have none. Register and we will verify you by phone instead, on the number ' +
+              'SAFER lists.</div>') +
+          '<div class="btn-row"><button class="b" id="o-reg">' +
+            (f.already_registered ? 'Contact support' : 'This is us — register') + '</button></div>' +
+        '</div>';
+      A.one('#o-reg').addEventListener('click', function () { register(n, this); });
+    }).catch(function (err) {
+      A.busy(btn, false);
+      A.say('#usdot-msg', A.clean(err), 'bad');
+    });
+  });
+
+  function register(usdot, btn) {
+    A.busy(btn, true, 'Registering');
+    A.rpc('register_carrier', { p_usdot: usdot }).then(function (rows) {
+      A.busy(btn, false);
+      var c = rows && rows[0];
+
+      // Taken. The function filed a ticket rather than raising, so the message
+      // it promises actually exists.
+      if (c && c.status === 'duplicate') {
+        A.one('#o-found').innerHTML =
+          '<div class="card" style="margin-top:14px"><div class="note bad">' +
+          '<b>USDOT ' + A.esc(usdot) + ' is already registered.</b><br>' +
+          'We have opened a support ticket with your email address and someone will ' +
+          'contact you to sort out access. If another office at your company signed up ' +
+          'first, they can add you directly.</div></div>';
+        return;
+      }
+      return reload().then(function () { A.one('#o-found').innerHTML = ''; });
+    }).catch(function (err) {
+      A.busy(btn, false);
+      A.say('#usdot-msg', A.clean(err), 'bad');
+    });
+  }
+
+  /* ════════════════════ verification banner ════════════════════ */
+
+  function banner() {
+    var host = A.one('#verify-banner');
+    if (!carrier || verified()) { host.innerHTML = ''; return; }
+
+    host.innerHTML =
+      '<div class="card" style="border-color:rgba(251,191,36,.3)">' +
+        '<div class="card-h"><div>' +
+          '<h2>Confirm you are ' + A.esc(carrier.legal_name) + '</h2>' +
+          '<p class="lede">You can browse and ask drivers for their CDL now. ' +
+          'Buying credits and unlocking contact details needs verification first.</p>' +
+        '</div><div class="spacer"></div><span class="tag warn">Not verified</span></div>' +
+
+        '<div class="note">Drivers see that we could not confirm you, and some will decline ' +
+          'on that basis alone. Verifying takes a minute.</div>' +
+
+        '<div class="btn-row">' +
+          '<button class="b" id="v-send">Email me a code</button>' +
+          '<button class="b ghost" id="v-help">I cannot use that address</button>' +
+        '</div>' +
+        '<div id="v-msg"></div>' +
+        '<form id="f-code" hidden>' +
+          '<label class="field"><span>6-digit code</span>' +
+            '<input id="v-code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">' +
+          '</label>' +
+          '<div class="btn-row"><button class="b" id="v-check" type="submit">Verify</button></div>' +
+        '</form>' +
+        '<div id="v-help-form" hidden>' +
+          '<div class="note">We will call the number FMCSA lists for USDOT ' +
+            A.esc(carrier.usdot) + ' and confirm you are who you say. Tell us who to ask for.</div>' +
+          '<div class="row c2">' +
+            '<label class="field"><span>Your name</span><input id="h-name" placeholder="Sean"></label>' +
+            '<label class="field"><span>Best number</span><input id="h-phone" type="tel" placeholder="(555) 555-0100"></label>' +
+          '</div>' +
+          '<label class="field"><span>Anything we should know</span>' +
+            '<textarea id="h-msg" rows="2" placeholder="Previous owner set up the DOT email and we cannot access it."></textarea></label>' +
+          '<div class="btn-row"><button class="b" id="h-send">Request a call</button></div>' +
+        '</div>' +
+      '</div>';
+
+    A.one('#v-send').addEventListener('click', sendCode);
+    A.one('#v-help').addEventListener('click', function () {
+      var f = A.one('#v-help-form'); f.hidden = !f.hidden;
+    });
+    A.one('#f-code').addEventListener('submit', checkCode);
+    A.one('#h-send').addEventListener('click', helpRequest);
+  }
+
+  // The code is minted and mailed server-side: issue_verification_code is
+  // revoked from the browser, so this is the only route to it. The access
+  // token goes with the request because the Worker asks the database which
+  // carrier this session owns rather than trusting an id from the page.
+  function sendCode() {
+    var btn = this;
+    A.busy(btn, true, 'Sending');
+    A.say('#v-msg', '');
+    sb.auth.getSession().then(function (s) {
+      var tok = s.data && s.data.session && s.data.session.access_token;
+      if (!tok) throw new Error('Your session expired — sign in again.');
+      return fetch('/api/send-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: '{}'
+      });
+    }).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      A.busy(btn, false);
+      if (!res.ok) throw new Error(res.j.error || 'Could not send the code');
+      A.one('#f-code').hidden = false;
+      A.say('#v-msg', 'Code sent to ' + (res.j.masked || 'the address on file') +
+                      '. It expires in 30 minutes.', 'ok');
+      A.one('#v-code').focus();
+    }).catch(function (err) {
+      A.busy(btn, false);
+      A.say('#v-msg', A.clean(err) +
+        ' — if the address is dead, use “I cannot use that address”.', 'bad');
+    });
+  }
+
+  function checkCode(e) {
+    e.preventDefault();
+    var btn = A.one('#v-check');
+    A.busy(btn, true);
+    A.rpc('verify_carrier_code', { p_code: A.one('#v-code').value.trim() })
+      .then(function () { return reload(); })
+      .catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
+  }
+
+  function helpRequest() {
+    var btn = this;
+    A.busy(btn, true);
+    A.rpc('request_verify_help', {
+      p_name:    A.one('#h-name').value.trim() || null,
+      p_phone:   A.one('#h-phone').value.trim() || null,
+      p_message: A.one('#h-msg').value.trim() || null
+    }).then(function () {
+      A.busy(btn, false);
+      A.one('#v-help-form').hidden = true;
+      A.say('#v-msg', 'Request received. Expect a call in 1–2 working days.', 'ok');
+    }).catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
+  }
+
+  /* ════════════════════ find ════════════════════ */
+
+  function supply() {
+    return A.rpc('category_supply').then(function (rows) {
+      prices = {};
+      (rows || []).forEach(function (r) { prices[r.category] = r; });
+
+      A.one('#supply').innerHTML = (rows || []).map(function (r) {
+        var sap = r.category === 'sap_local';
+        return '<div class="pack' + (sap && r.available > 0 ? ' star' : '') + '">' +
+          '<div class="pc">' + A.esc(r.available) + '</div>' +
+          '<div class="pp">' + A.esc(r.label || A.title(r.category)) + '</div>' +
+          '<div class="pp" style="margin-top:6px;color:var(--fg-faint)">' +
+            A.esc(r.credits) + ' credits to reveal</div>' +
+          (sap && r.available > 0 ? '<span class="ps tag ok">High demand</span>' : '') +
+        '</div>';
+      }).join('');
+
+      var sel = '<option value="">Any</option>' + (rows || []).map(function (r) {
+        return '<option value="' + A.esc(r.category) + '">' +
+               A.esc(r.label || A.title(r.category)) + ' · ' + r.credits + ' credits</option>';
+      }).join('');
+      A.one('#f-category').innerHTML = sel;
+    });
+  }
+
+  function search() {
+    var btn = A.one('#f-search');
+    A.busy(btn, true, 'Searching');
+
+    var q = sb.from('driver_search').select('*').order('last_active_at', { ascending: false }).limit(60);
+    var cat = A.one('#f-category').value;
+    var st  = A.one('#f-state').value.trim().toUpperCase();
+    var exp = A.one('#f-exp').value;
+    var eq  = A.one('#f-equipment').value;
+    var rt  = A.one('#f-route').value;
+
+    if (cat) q = q.eq('category', cat);
+    if (st)  q = q.eq('state', st);
+    if (exp) q = q.gte('years_exp', Number(exp));
+    if (eq)  q = q.contains('equipment', [eq]);
+    if (rt)  q = q.contains('routes', [rt]);
+    if (A.one('#f-sap').checked)  q = q.eq('sap_status', true);
+    if (A.one('#f-free').checked) q = q.eq('in_contact', false);
+
+    return q.then(function (r) {
+      A.busy(btn, false);
+      if (r.error) throw r.error;
+      var rows = r.data || [];
+      var host = A.one('#results');
+
+      if (!rows.length) {
+        host.innerHTML = '<div class="empty"><h3>Nothing matches that yet</h3>' +
+          '<p>Try widening the filters. The board is new and fills as drivers join.</p></div>';
+        return;
+      }
+      host.innerHTML = '<p class="hint" style="margin:0 0 12px">' + rows.length +
+        (rows.length === 1 ? ' driver' : ' drivers') + ' match. Names and numbers are hidden ' +
+        'until you have checked them and paid.</p>' + rows.map(dcard).join('');
+      A.all('[data-ask]').forEach(function (b) { b.addEventListener('click', askCdl); });
+    }).catch(function (err) {
+      A.busy(btn, false);
+      A.one('#results').innerHTML = '<div class="note bad">' + A.esc(A.clean(err)) + '</div>';
+    });
+  }
+
+  function dcard(d) {
+    var p = prices[d.category] || {};
+    var bits = []
+      .concat(d.equipment || [])
+      .concat(d.routes || [])
+      .concat(d.endorsements || []);
+    var meta = bits.slice(0, 7).map(function (t) {
+      return '<span class="tag">' + A.esc(t) + '</span>';
+    }).join('');
+
+    return '<div class="dcard">' +
+      '<div class="top">' +
+        '<span class="exp">' + A.esc(d.years_exp == null ? '—' : d.years_exp) + ' yr</span>' +
+        '<span class="loc">' + A.esc([d.city, d.state].filter(Boolean).join(', ') || 'Location not given') + '</span>' +
+        (d.sap_status ? '<span class="tag ok">SAP</span>' : '') +
+        (d.cdl_class ? '<span class="tag">CDL-' + A.esc(d.cdl_class) + '</span>' : '') +
+        '<span class="pay">' + A.esc(d.desired_pay || '—') + '</span>' +
+      '</div>' +
+      (meta ? '<div class="meta">' + meta + '</div>' : '') +
+      '<div class="foot">' +
+        '<span class="seen">Active ' + A.esc(A.ago(d.last_active_at)) + '</span>' +
+        (d.available_from ? '<span class="seen">· free from ' + A.esc(A.date(d.available_from)) + '</span>' : '') +
+        '<span class="spacer"></span>' +
+        (d.in_contact
+          ? '<span class="tag warn">In contact with another carrier</span>'
+          : '<button class="b sm" data-ask="' + A.esc(d.id) + '">Request CDL · free</button>') +
+      '</div>' +
+      (d.in_contact ? '' :
+        '<p class="hint">Asking costs nothing. You need ' + A.esc(p.credits || '?') +
+        ' credits on account to ask, and they are only spent later if you decide to call.</p>') +
+    '</div>';
+  }
+
+  function askCdl() {
+    var btn = this, id = btn.dataset.ask;
+    A.busy(btn, true);
+    A.rpc('request_cdl', { p_driver: id }).then(function () {
+      btn.outerHTML = '<span class="tag ok">Requested — waiting on the driver</span>';
+      return requests();
+    }).catch(function (err) {
+      A.busy(btn, false);
+      var m = A.clean(err);
+      if (/insufficient credits/i.test(m)) {
+        m = m + '. Top up under Credits — nothing is charged until you unlock a driver.';
+      }
+      alert(m);
+    });
+  }
+
+  /* ════════════════════ requests ════════════════════ */
+
+  function requests() {
+    return sb.from('cdl_requests').select('*').order('requested_at', { ascending: false })
+      .then(function (r) {
+        if (r.error) throw r.error;
+        var rows = r.data || [];
+        A.pip('requests', rows.filter(function (x) { return x.status === 'pending'; }).length);
+
+        var host = A.one('#req-list');
+        if (!rows.length) {
+          host.innerHTML = '<div class="empty"><h3>No requests yet</h3>' +
+            '<p>Find a driver whose experience and equipment fit, then ask for their CDL.</p></div>';
+          return;
+        }
+        var ids = rows.map(function (x) { return x.driver_id; });
+        return sb.from('driver_search').select('*').in('id', ids).then(function (d) {
+          var by = {};
+          (d.data || []).forEach(function (x) { by[x.id] = x; });
+          host.innerHTML = rows.map(function (x) { return rcard(x, by[x.driver_id]); }).join('');
+          A.all('[data-cdl]').forEach(function (b) { b.addEventListener('click', showCdl); });
+          A.all('[data-unlock]').forEach(function (b) { b.addEventListener('click', unlock); });
+        });
+      });
+  }
+
+  function rcard(r, d) {
+    var p = d ? (prices[d.category] || {}) : {};
+    var who = d
+      ? A.esc((d.years_exp == null ? '—' : d.years_exp) + ' yr · ' +
+              [d.city, d.state].filter(Boolean).join(', '))
+      : 'This driver is no longer listed';
+
+    var head = '<div class="card-h"><div><h3>' + who + '</h3>' +
+      '<p class="lede" style="font-size:13px">Asked ' + A.esc(A.ago(r.requested_at)) + '</p></div>' +
+      '<div class="spacer"></div>' + statusTag(r) + '</div>';
+
+    var body = '';
+    if (r.status === 'pending') {
+      body = '<div class="note">Waiting on the driver. They see your legal name, USDOT and ' +
+             'whether we could verify you, and they decide. Nothing is charged either way.</div>';
+    } else if (r.status === 'approved' && (!r.expires_at || new Date(r.expires_at) > new Date())) {
+      body =
+        '<div class="note ok"><b>Approved.</b> Run your MVR and PSP with the details below. ' +
+          'You have until ' + A.esc(A.date((r.expires_at || '').slice(0, 10))) + '.</div>' +
+        '<div class="btn-row">' +
+          '<button class="b ghost sm" data-cdl="' + A.esc(r.driver_id) + '">Show licence details</button>' +
+          (d ? '<button class="b sm" data-unlock="' + A.esc(r.driver_id) + '">' +
+               'Checks passed — unlock contact · ' + A.esc(p.credits || '?') + ' credits</button>' : '') +
+        '</div>' +
+        '<div id="cdl-' + A.esc(r.driver_id) + '"></div>' +
+        (r.consent_text ? '<p class="hint">The driver agreed to: “' + A.esc(r.consent_text) + '”</p>' : '');
+    } else if (r.status === 'declined') {
+      body = '<div class="note">The driver declined. Asking again will not change that — ' +
+             'and repeatedly asking the same driver is not something we allow.</div>';
+    } else if (r.status === 'revoked') {
+      body = '<div class="note warn">The driver withdrew permission. You can no longer read their licence.</div>';
+    } else {
+      body = '<div class="note">Expired after 30 days.</div>';
+    }
+    return '<div class="card">' + head + body + '</div>';
+  }
+
+  function statusTag(r) {
+    var m = { pending: ['warn', 'Waiting on driver'], approved: ['ok', 'Approved'],
+              declined: ['bad', 'Declined'], revoked: ['bad', 'Withdrawn'], expired: ['', 'Expired'] };
+    var t = m[r.status] || ['', A.title(r.status)];
+    return '<span class="tag ' + t[0] + '">' + A.esc(t[1]) + '</span>';
+  }
+
+  function showCdl() {
+    var btn = this, id = btn.dataset.cdl;
+    A.busy(btn, true);
+    A.rpc('get_driver_cdl', { p_driver: id }).then(function (rows) {
+      A.busy(btn, false);
+      var c = rows && rows[0];
+      if (!c) { alert('No licence details on file for this driver yet.'); return; }
+      A.one('#cdl-' + id).innerHTML =
+        '<div class="dl" style="margin-top:12px">' +
+          '<div><dt>Name</dt><dd>' + A.esc([c.first_name, c.last_name].filter(Boolean).join(' ')) + '</dd></div>' +
+          '<div><dt>CDL number</dt><dd>' + A.esc(c.cdl_number) + '</dd></div>' +
+          '<div><dt>Date of birth</dt><dd>' + A.esc(A.date(c.dob)) + '</dd></div>' +
+          '<div><dt>Issued</dt><dd>' + A.esc(A.date(c.issue_date)) + '</dd></div>' +
+          '<div><dt>Expires</dt><dd>' + A.esc(A.date(c.expiry_date)) + '</dd></div>' +
+          '<div><dt>State</dt><dd>' + A.esc(c.issue_state || '—') + '</dd></div>' +
+        '</div>' +
+        '<p class="hint">This is enough to run PSP and an MVR, and nothing more. You are ' +
+        'the one pulling those reports, so the FCRA disclosure and written authorisation ' +
+        'are yours to get — the driver consented to us passing these details to you, ' +
+        'which is not the same thing.</p>';
+    }).catch(function (err) { A.busy(btn, false); alert(A.clean(err)); });
+  }
+
+  /* ════════════════════ unlock + contacts ════════════════════ */
+
+  function unlock() {
+    var btn = this, id = btn.dataset.unlock;
+    if (!verified()) { alert('Verify your company before unlocking contact details.'); return; }
+
+    if (!confirm(
+      'Unlock this driver\'s name, phone and email?\n\n' +
+      'The credits are spent now and are not refunded if the driver turns you down.\n\n' +
+      'We will ask whether you reached them. If you do not answer within 48 hours the ' +
+      'driver goes back on the board and can take other offers — you keep their details ' +
+      'either way.')) return;
+
+    A.busy(btn, true);
+    A.rpc('unlock_contact', { p_driver: id }).then(function () {
+      return Promise.all([reload(), requests(), contacts()]);
+    }).then(function () {
+      A.all('.tab').filter(function (t) { return t.dataset.panel === 'contacts'; })[0].click();
+    }).catch(function (err) {
+      A.busy(btn, false);
+      var m = A.clean(err);
+      if (/insufficient credits/i.test(m)) m += '. Top up under Credits.';
+      if (/already in contact/i.test(m)) m = 'Another carrier reached this driver first. Nothing was charged.';
+      alert(m);
+    });
+  }
+
+  function contacts() {
+    return sb.from('contact_unlocks').select('*').order('unlocked_at', { ascending: false })
+      .then(function (r) {
+        if (r.error) throw r.error;
+        var rows = r.data || [];
+        var due = rows.filter(function (x) {
+          return x.status === 'active' && !x.contact_confirmed_at;
+        });
+        A.pip('contacts', due.length);
+
+        var host = A.one('#contact-list');
+        if (!rows.length) {
+          host.innerHTML = '<div class="empty"><h3>Nothing unlocked yet</h3>' +
+            '<p>Unlocked drivers appear here with their phone number.</p></div>';
+          return;
+        }
+        host.innerHTML = rows.map(ccard).join('');
+        A.all('[data-reveal]').forEach(function (b) { b.addEventListener('click', reveal); });
+        A.all('[data-confirm]').forEach(function (b) { b.addEventListener('click', confirmContact); });
+        rows.forEach(function (x) { autoReveal(x.driver_id); });
+      });
+  }
+
+  function ccard(u) {
+    var pending = u.status === 'active' && !u.contact_confirmed_at;
+    var prompt = '';
+
+    if (pending) {
+      prompt =
+        '<div class="note warn">' +
+          '<b>Did you contact this driver?</b> ' + A.esc(A.until(u.prompt_due_at)) + ' to answer.<br>' +
+          'Not contacting the driver within 48 hours may release their “in contact” flag, ' +
+          'and the driver will then be able to apply for other jobs. You keep their ' +
+          'details either way — this only decides whether other carriers may approach them.' +
+        '</div>' +
+        '<div class="btn-row">' +
+          '<button class="b sm" data-confirm="' + A.esc(u.id) + '">Yes, I contacted them</button>' +
+        '</div>';
+    } else if (u.status === 'released') {
+      prompt = '<div class="note">Released back to the board — you did not confirm in time. ' +
+               'Their details below are still yours.</div>';
+    } else if (u.contact_confirmed_at) {
+      prompt = '<div class="note ok">Confirmed. Held for you until ' +
+               A.esc(A.date((u.lock_expires_at || '').slice(0, 10))) + '.</div>';
+    }
+
+    return '<div class="card">' +
+      '<div class="card-h"><div>' +
+        '<h3 id="name-' + A.esc(u.driver_id) + '">Driver</h3>' +
+        '<p class="lede" style="font-size:13px">Unlocked ' + A.esc(A.ago(u.unlocked_at)) +
+          ' · ' + A.esc(u.credits_spent) + ' credits</p>' +
+      '</div><div class="spacer"></div>' +
+        (pending ? '<span class="tag warn">Answer needed</span>'
+                 : u.status === 'released' ? '<span class="tag">Released</span>'
+                 : '<span class="tag ok">Confirmed</span>') +
+      '</div>' +
+      '<div id="contact-' + A.esc(u.driver_id) + '"><span class="spin"></span></div>' +
+      prompt +
+    '</div>';
+  }
+
+  // Paid for already, so there is nothing to gate behind another click.
+  function autoReveal(id) {
+    A.rpc('get_driver_contact', { p_driver: id }).then(function (rows) {
+      var c = rows && rows[0];
+      var host = A.one('#contact-' + id);
+      if (!host) return;
+      if (!c) { host.innerHTML = '<div class="note">Details unavailable.</div>'; return; }
+      var nm = A.one('#name-' + id);
+      if (nm && c.full_name) nm.textContent = c.full_name;
+      host.innerHTML =
+        '<div class="dl">' +
+          '<div><dt>Phone</dt><dd><a href="tel:' + A.esc(String(c.phone || '').replace(/[^\d+]/g, '')) +
+            '">' + A.esc(c.phone || '—') + '</a></dd></div>' +
+          '<div><dt>Email</dt><dd><a href="mailto:' + A.esc(c.email || '') + '">' +
+            A.esc(c.email || '—') + '</a></dd></div>' +
+          (c.city ? '<div><dt>Based in</dt><dd>' + A.esc([c.city, c.state].filter(Boolean).join(', ')) + '</dd></div>' : '') +
+        '</div>' +
+        '<p class="hint">Call first. Most drivers do not check this site daily, and the ' +
+        'ones who answer the phone are the ones still looking.</p>';
+    }).catch(function () {
+      var host = A.one('#contact-' + id);
+      if (host) host.innerHTML = '<div class="note">Details unavailable.</div>';
+    });
+  }
+
+  function reveal() { autoReveal(this.dataset.reveal); }
+
+  function confirmContact() {
+    var btn = this;
+    A.busy(btn, true);
+    A.rpc('confirm_contact', { p_unlock: btn.dataset.confirm })
+      .then(contacts)
+      .catch(function (err) { A.busy(btn, false); alert(A.clean(err)); });
+  }
+
+  /* ════════════════════ credits ════════════════════ */
+
+  function credits() {
+    A.one('#bal-n').textContent = carrier ? carrier.credits : 0;
+
+    return Promise.all([
+      sb.from('credit_packs').select('*').eq('is_active', true).order('sort'),
+      sb.from('credit_ledger').select('*').order('created_at', { ascending: false }).limit(25),
+      sb.from('credit_ledger').select('id').eq('reason', 'pack_purchase').limit(1)
+    ]).then(function (res) {
+      var packs = res[0].data || [];
+      var led   = res[1].data || [];
+      var bought = (res[2].data || []).length > 0;
+
+      A.one('#packs').innerHTML = packs.filter(function (p) {
+        return !p.is_starter || !bought;     // the starter pack is once only
+      }).map(function (p) {
+        var face = p.credits * 100;
+        var off  = Math.round((1 - p.price_cents / face) * 100);
+        return '<button class="pack' + (p.is_starter ? ' star' : '') + '" data-pack="' + A.esc(p.id) + '">' +
+          '<div class="pc">' + A.esc(p.credits) + '</div>' +
+          '<div class="pp">credits for ' + A.esc(money(p.price_cents)) + '</div>' +
+          (off > 0 ? '<span class="ps tag ' + (p.is_starter ? 'ok' : '') + '">' +
+                     (p.is_starter ? 'First order · ' : '') + off + '% off</span>' : '') +
+        '</button>';
+      }).join('');
+
+      A.all('[data-pack]').forEach(function (b) { b.addEventListener('click', buy); });
+
+      A.one('#ledger').innerHTML = led.length
+        ? '<div class="dl">' + led.map(function (l) {
+            return '<div><dt>' + A.esc(A.ago(l.created_at)) + '</dt>' +
+                   '<dd>' + (l.delta > 0 ? '+' : '') + A.esc(l.delta) + ' · ' +
+                   A.esc(A.title(l.reason)) + ' · balance ' + A.esc(l.balance_after) + '</dd></div>';
+          }).join('') + '</div>'
+        : '<p class="hint">Nothing yet.</p>';
+    });
+  }
+
+  // Checkout is not wired up yet. Saying so is better than a button that
+  // silently does nothing.
+  function buy() {
+    var id = this.dataset.pack;
+    if (!verified()) {
+      A.say('#pack-msg', 'Verify your company before buying credits.', 'warn');
+      return;
+    }
+    A.say('#pack-msg',
+      'Card payment is not connected yet — this is the last piece before launch. ' +
+      'Contact support to be invoiced for the ' + id.replace(/_/g, ' ') + ' pack in the meantime.',
+      'warn');
+  }
+
+  /* ════════════════════ boot ════════════════════ */
+
+  function reload() {
+    return sb.from('carriers').select('*').limit(1).then(function (r) {
+      if (r.error) throw r.error;
+      carrier = (r.data || [])[0] || null;
+
+      if (!carrier) { showOnboard(); return null; }
+
+      A.one('#onboard').hidden = true;
+      A.one('#portal').hidden = false;
+      A.bar(carrier.legal_name + (verified() ? '' : ' · unverified'));
+      banner();
+      return credits();
+    });
+  }
+
+  A.guard('carrier').then(function (ok) {
+    if (!ok) return;
+    A.bar('Carrier');
+
+    A.one('#f-equipment').innerHTML = '<option value="">Any</option>' +
+      EQUIPMENT.map(function (v) { return '<option>' + A.esc(v) + '</option>'; }).join('');
+    A.one('#f-route').innerHTML = '<option value="">Any</option>' +
+      ROUTES.map(function (v) { return '<option>' + A.esc(v) + '</option>'; }).join('');
+
+    A.one('#f-search').addEventListener('click', search);
+    A.one('#f-clear').addEventListener('click', function () {
+      ['#f-category', '#f-state', '#f-exp', '#f-equipment', '#f-route'].forEach(function (s) {
+        A.one(s).value = '';
+      });
+      A.one('#f-sap').checked = false;
+      A.one('#f-free').checked = true;
+      search();
+    });
+
+    A.tabs();
+
+    return reload().then(function () {
+      if (!carrier) return null;
+      return Promise.all([supply().then(search), requests(), contacts()]);
+    });
+  }).catch(function (err) {
+    A.say('#usdot-msg', A.clean(err), 'bad');
+  });
+})();

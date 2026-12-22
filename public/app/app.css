@@ -22,6 +22,15 @@
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body.app {
+  /* styles.css is a two-band system: its :root defaults to the PAPER band, so
+     an app page that does not opt in inherits --fg #000 and --fg-2 #333 and
+     renders near-black text on our black background. data-band="ink" on the
+     element picks the dark set; these pin the handful the app relies on so
+     nothing downstream can shift them back. */
+  --fg:       #FFFFFF;
+  --fg-2:     #A8A8A8;
+  --line:     rgba(255,255,255,0.13);
+  --line-soft: rgba(255,255,255,0.08);
   margin: 0; background: var(--ink); color: var(--fg);
   font-family: var(--font-body); font-size: 15px; line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -62,10 +71,20 @@ h3 { font-size: 15px; font-weight: 700; }
 .panel.is-on { display: block; }
 
 /* ─────────────────────────── cards ─────────────────────────── */
-.card {
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r); padding: 20px;
+/* styles.css gives .card a glass background, a blur, an inset highlight and a
+   4px hover lift. That reads well on a marketing page and badly in a list of
+   twenty driver records, so the app's card is flat and still. */
+body.app .card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 20px;
+  color: var(--fg);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+  box-shadow: none;
+  transition: border-color .15s;
 }
+body.app .card:hover { transform: none; border-color: var(--line); }
 .card + .card { margin-top: 14px; }
 .card-h { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 4px; }
 .card-h .spacer { flex: 1; }
