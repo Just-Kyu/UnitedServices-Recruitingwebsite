@@ -44,7 +44,8 @@
         ['Revenue (30d)', money(over.revenue_cents_30d), 'credit packs'],
         ['Credits held', over.credits_outstanding, 'bought, not yet spent'],
         ['Live offers', over.offers_live,
-          over.carriers_blocked + (over.carriers_blocked === 1 ? ' carrier blocked' : ' carriers blocked')]
+          over.leads_new + ' inbound on /admin'],
+        ['Blocked', over.carriers_blocked, 'carriers']
       ].map(function (s) {
         return '<div class="stat"><b>' + A.esc(String(s[1])) + '</b>' +
                '<span>' + A.esc(s[0]) + '</span>' +
@@ -56,7 +57,6 @@
       A.one('#n-verify').textContent   = over.verify_waiting || '';
       A.one('#n-tickets').textContent  = over.tickets_open || '';
       A.one('#n-disputes').textContent = over.disputes_open || '';
-      A.one('#n-leads').textContent    = over.leads_new || '';
 
       // Rows that predate the trigger still carry unlawful tags. Say so.
       A.one('#flagged').innerHTML = over.flagged_tags
@@ -67,7 +67,7 @@
           ' on sex or age.</b>' +
           ' New ones are now refused, but these were saved before that. ' +
           'They are hidden on the public site, yet they are still in the database — ' +
-          'open <b>Board</b> and clear them.</div>'
+          'open <b>Compliance</b> and clear them.</div>'
         : '';
       return over;
     });
@@ -351,7 +351,10 @@
     return sb.from('offers').select('*').order('created_at', { ascending: false })
       .then(function (r) {
         if (r.error) throw r.error;
-        var rows = r.data || [];
+        var rows = (r.data || []).filter(function (o) {
+          return (o.tags || []).some(badTag);
+        });
+        A.one('#n-flagged').textContent = rows.length || '';
         A.one('#offer-list').innerHTML = rows.length ? rows.map(function (o) {
           var tags = o.tags || [];
           var bad = tags.filter(badTag);
@@ -373,15 +376,12 @@
                  ' — Title VII and the ADEA do not permit this in a job ad.</div>' : '') +
             '</div>' +
             '<div class="act"><div class="btn-row">' +
-              (bad.length ? '<button class="b sm" data-fix="' + o.id + '">Strip the tag' +
-                 (bad.length === 1 ? '' : 's') + '</button>' : '') +
-              '<button class="b ghost sm" data-pub="' + o.id + '" data-on="' +
-                (o.is_published ? '0' : '1') + '">' +
-                (o.is_published ? 'Hide' : 'Publish') + '</button>' +
-              '<button class="b ghost sm danger" data-del="' + o.id + '">Delete</button>' +
+              '<button class="b sm" data-fix="' + o.id + '">Strip the tag' +
+                (bad.length === 1 ? '' : 's') + '</button>' +
             '</div><div class="msg" id="msg-o' + o.id.slice(0, 8) + '"></div></div>' +
           '</div>';
-        }).join('') : '<div class="empty">No offers yet.</div>';
+        }).join('')
+          : '<div class="empty">No offer carries a tag that screens on sex or age.</div>';
 
         A.all('[data-fix]').forEach(function (b) {
           b.addEventListener('click', function () {
@@ -394,96 +394,8 @@
               });
           });
         });
-        A.all('[data-pub]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            A.busy(b, true);
-            sb.from('offers').update({ is_published: b.dataset.on === '1' })
-              .eq('id', b.dataset.pub).then(function () {
-                return Promise.all([offers(), overview()]);
-              });
-          });
-        });
-        A.all('[data-del]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            if (!confirm('Delete this offer? This cannot be undone.')) return;
-            A.busy(b, true);
-            sb.from('offers').delete().eq('id', b.dataset.del).then(function () {
-              return Promise.all([offers(), overview()]);
-            });
-          });
-        });
         return rows;
       });
-  }
-
-  function leads() {
-    return Promise.all([
-      sb.from('driver_leads').select('*').order('created_at', { ascending: false }).limit(100),
-      sb.from('company_leads').select('*').order('created_at', { ascending: false }).limit(100)
-    ]).then(function (res) {
-      if (res[0].error) throw res[0].error;
-      if (res[1].error) throw res[1].error;
-      var d = (res[0].data || []).map(function (x) { return { kind: 'Driver', row: x }; });
-      var c = (res[1].data || []).map(function (x) { return { kind: 'Carrier', row: x }; });
-      var all = d.concat(c).sort(function (a, b) {
-        return new Date(b.row.created_at) - new Date(a.row.created_at);
-      });
-
-      A.one('#lead-list').innerHTML = all.length ? all.map(function (L) {
-        var x = L.row;
-        // For a carrier enquiry the company is the headline and the person is
-        // the detail; for a driver application it is the other way round.
-        var head = L.kind === 'Carrier' ? (x.company || 'Unnamed company')
-                                        : (x.name || 'Unnamed');
-        return '<div class="qrow"><div class="qmain">' +
-          '<div class="qtitle">' + A.esc(head) +
-            '<span class="tag">' + L.kind + '</span>' +
-            '<span class="tag">' + A.ago(x.created_at) + '</span>' +
-            (x.ref ? '<i class="hint">' + A.esc(x.ref) + '</i>' : '') +
-          '</div>' +
-          '<div class="qmeta">' +
-            [L.kind === 'Carrier' && x.name && ('contact ' + A.esc(x.name)),
-             x.email && ('<a href="mailto:' + A.esc(x.email) + '">' + A.esc(x.email) + '</a>'),
-             x.phone && ('<a href="tel:' + A.esc(x.phone) + '">' + A.esc(x.phone) + '</a>'),
-             x.location && A.esc(x.location),
-             x.cdl_class && A.esc(x.cdl_class),
-             x.years && A.esc(x.years),
-             x.sap_status && ('SAP: ' + A.esc(x.sap_status)),
-             x.hire_count && ('hiring ' + A.esc(x.hire_count))
-            ].filter(Boolean).join(' · ') +
-          '</div>' +
-          (x.notes ? '<div class="qbody">' + A.esc(x.notes) + '</div>' : '') +
-        '</div></div>';
-      }).join('') : '<div class="empty">Nothing inbound yet.</div>';
-      return all;
-    });
-  }
-
-  function addOffer(e) {
-    e.preventDefault();
-    var f = e.target, btn = f.querySelector('button[type=submit]');
-    var d = {};
-    ['company', 'location', 'route', 'equipment', 'pay', 'badge', 'notes'].forEach(function (k) {
-      var v = (f[k].value || '').trim(); if (v) d[k] = v;
-    });
-    var tags = (f.tags.value || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean);
-    var bad = tags.filter(badTag);
-    if (bad.length) {
-      A.say('#offer-msg', 'Remove ' + bad.map(function (t) { return '"' + t + '"'; }).join(' and ') +
-        ' — a job ad cannot screen on sex or age. Describe the job instead: endorsements, ' +
-        'experience, equipment.', 'bad');
-      return;
-    }
-    if (tags.length) d.tags = tags;
-
-    A.busy(btn, true);
-    sb.from('offers').insert(d).then(function (r) {
-      A.busy(btn, false);
-      if (r.error) { A.say('#offer-msg', A.clean(r.error), 'bad'); return; }
-      f.reset();
-      A.say('#offer-msg', 'Added.', 'ok');
-      return Promise.all([offers(), overview()]);
-    });
   }
 
   /* ── audit ─────────────────────────────────────────────────── */
@@ -516,7 +428,7 @@
   var LOAD = {
     carriers: function () { return carriers(null); },
     drivers:  function () { return drivers(null); },
-    board:    function () { return Promise.all([offers(), leads()]); },
+    board:    offers,
     audit:    audit
   };
   function lazy(panel) {
@@ -548,7 +460,6 @@
     A.one('#f-drivers').addEventListener('submit', function (e) {
       e.preventDefault(); drivers(A.one('#q-drivers').value);
     });
-    A.one('#f-offer').addEventListener('submit', addOffer);
     A.all('.tab').forEach(function (t) {
       t.addEventListener('click', function () { lazy(t.dataset.panel); });
     });

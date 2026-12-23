@@ -2,20 +2,28 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "unitedservices-recruitingwebsite",
   "compatibility_date": "2025-09-23",
+
+  // The Worker fronts the static site. It handles the few things a browser
+  // must not do -- minting carrier verification codes, Stripe checkout and
+  // its webhook, and draining the notification outbox -- and passes
+  // everything else straight to the assets below.
   "main": "./worker/index.js",
+
   "assets": {
     "directory": "./public",
+    // Bound so the Worker can serve the site for any path it does not handle.
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    // Multi-page static site, not an SPA: unknown paths must return a real 404
+    // so search engines don't index every typo'd URL as a copy of the homepage.
+    "not_found_handling": "404-page"
   },
+
   "vars": {
     "SUPABASE_URL": "https://murjqizyaphgizgbkhlm.supabase.co",
     "MAIL_FROM": "United Services <verify@us-unitedservices.com>",
     "SITE_URL": "https://us-unitedservices.com"
   },
-  "triggers": {
-    "crons": [
-      "*/5 * * * *"
-    ]
-  }
+
+  // Drains the notification outbox. Free on Workers.
+  "triggers": { "crons": ["*/5 * * * *"] }
 }

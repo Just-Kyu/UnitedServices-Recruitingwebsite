@@ -232,15 +232,26 @@ const ADMIN_DATA = {
     r.push({ ok: !/\d{3}-\d{4}/.test(drv), msg: 'no phone number either' });
     r.push({ ok: !/Marcus|Webb/.test(drv), msg: 'and no driver name' });
 
-    /* ── board ── */
+    /* ── compliance ──
+       Offers and inbound leads are managed on /admin now. What this tab owes
+       the operator is the one thing that screen does not do: surface rows
+       carrying a tag a job ad may not lawfully use. */
     await page.click('.tab[data-panel="board"]');
     await page.waitForTimeout(500);
     const board = await page.locator('#panel-board').innerText();
-    r.push({ ok: /unlawful tag/.test(board), msg: 'the offending offer is marked' });
     r.push({ ok: /Men only/.test(board) && /age: 25-60/.test(board),
-             msg: 'the exact tags are named so they can be found' });
+             msg: 'the exact unlawful tags are named so they can be found' });
+    r.push({ ok: !/Clean Lines/.test(board),
+             msg: 'and a lawful offer is not listed here — this is not a second board' });
     r.push({ ok: await page.locator('[data-fix]').count() === 1,
-             msg: 'a one-click strip is offered for it' });
+             msg: 'a one-click strip is offered for the offending offer' });
+    r.push({ ok: await page.locator('[data-pub], [data-del]').count() === 0,
+             msg: 'no publish or delete here — /admin owns editing' });
+    r.push({ ok: !/Real Applicant/.test(board) && !/Some Carrier/.test(board),
+             msg: 'inbound leads are not duplicated onto this tab' });
+    r.push({ ok: /admin\.html/.test(await page.locator('#panel-board').innerHTML()),
+             msg: 'and the operator is pointed at /admin for the rest' });
+
     await page.click('[data-fix]');
     await page.waitForTimeout(350);
     const fix = await page.evaluate(() =>
@@ -248,22 +259,6 @@ const ADMIN_DATA = {
     const kept = fix.length ? fix[0][2].tags : [];
     r.push({ ok: fix.length === 1 && kept.join() === 'CDL-A,2+ yrs',
              msg: `stripping keeps the lawful tags only (${kept.join(', ')})` });
-    r.push({ ok: /Real Applicant/.test(board) && /real@applicant\.com/.test(board),
-             msg: 'inbound applications are readable by the operator' });
-    r.push({ ok: /Some Carrier/.test(board) && /Jane Doe/.test(board),
-             msg: 'and inbound carrier enquiries' });
-
-    // the add-offer form rejects a bad tag before sending it
-    await page.evaluate(() => { document.querySelector('.addbox').open = true; });
-    await page.fill('#f-offer [name=company]', 'Test Co');
-    await page.fill('#f-offer [name=tags]', 'CDL-A, Women only');
-    await page.click('#f-offer button[type=submit]');
-    await page.waitForTimeout(300);
-    const ins = await page.evaluate(() =>
-      window.__calls.filter(c => c[0] === 'insert' && c[1] === 'offers'));
-    r.push({ ok: ins.length === 0, msg: 'the form refuses an unlawful tag before the round trip' });
-    r.push({ ok: /sex or age/.test(await page.locator('#offer-msg').innerText()),
-             msg: 'and says why, in the form' });
     await page.screenshot({ path: 'admin-board.png', fullPage: true });
 
     /* ── audit ── */

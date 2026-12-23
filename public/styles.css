@@ -1,7 +1,8 @@
 /* United Services Recruiting — black & white marketing site.
    Ink and paper, alternating bands, frosted glass surfaces. */
 
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+/* Fonts are loaded via <link rel=preconnect/stylesheet> in each page head —
+   an @import here costs an extra round trip before any text can render. */
 
 /* ─────────────────────────────────────────────────────────────
    Black & white. Two inks, and a band system.
@@ -164,6 +165,7 @@ p { margin: 0; }
 
 /* ─────────── Buttons ─────────── */
 .btn {
+  max-width: 100%;
   position: relative;
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   font-family: var(--font-display); font-weight: 700; font-size: 15px;
@@ -270,11 +272,31 @@ body.cursor-on a, body.cursor-on button { cursor: none; }
 .nav-links a.active { color: #fff; }
 .nav-links a.active::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 4px; height: 1.5px; background: #fff; }
 .nav-cta { display: flex; align-items: center; gap: 8px; }
+.nav-cta .cta-short { display: none; }
 .nav-toggle { display: none; background: none; border: none; color: #fff; padding: 8px; }
 
 @media (max-width: 920px) {
   .nav-links, .nav-cta .btn-ghost { display: none; }
   .nav-toggle { display: inline-flex; }
+  /* Less glass area to blur through on a phone — deepen the fill so section
+     headings scrolling underneath don't read through the pill. A long CTA
+     ("Request drivers") also used to squeeze the wordmark until it broke
+     across two lines, so the bar tightens up and the button gives space back. */
+  .nav { background: rgba(0,0,0,0.88); gap: 10px; padding-left: 16px; }
+  .nav-brand { min-width: 0; flex: 0 1 auto; }
+  .nav-brand .bt, .nav-brand .bs { white-space: nowrap; }
+  .nav-cta .btn { padding: 10px 16px; font-size: 13px; }
+  /* Long CTA labels ship a short form for narrow bars (see .cta-short). */
+  .nav-cta .cta-full { display: none; }
+  .nav-cta .cta-short { display: inline; }
+}
+@media (max-width: 380px) {
+  /* Small phones (SE/mini): there isn't room for the wordmark, the CTA and
+     the menu button at once — the mark carries the brand on its own rather
+     than the text sliding under the button. */
+  .nav-brand span:last-child { display: none; }
+  .nav-brand img { width: 30px; }
+  .nav-cta .btn { padding: 10px 14px; font-size: 12.5px; }
 }
 
 /* mobile menu — above .nav-shell (800) so the navbar can't cover the open
@@ -285,8 +307,8 @@ body.cursor-on a, body.cursor-on button { cursor: none; }
 .m-menu.open { transform: none; }
 .m-menu > a { font-family: var(--font-display); font-weight: 700; font-size: 30px; color: #fff; padding: 14px 0; border-bottom: 1px solid rgba(255,255,255,.14); }
 .m-menu { --fg:#fff; --fg-2:var(--dust); --btn-fill:#fff; --btn-fill-fg:#000; --glass-bg:rgba(255,255,255,0.05); --glass-line:rgba(255,255,255,0.18); --glass-top:rgba(255,255,255,0.2); }
-.m-menu .row { display: flex; gap: 12px; margin-top: 24px; }
-.m-menu .row .btn { flex: 1 1 0; justify-content: center; text-align: center; }
+.m-menu .row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.m-menu .row .btn { flex: 1 1 130px; min-width: 0; justify-content: center; text-align: center; }
 .m-close { position: absolute; top: 24px; right: var(--gutter); background: none; border: 1px solid rgba(255,255,255,.2); color: #fff; border-radius: 999px; width: 44px; height: 44px; font-size: 20px; }
 
 /* ─────────── Cards ─────────── */
@@ -312,7 +334,8 @@ body.cursor-on a, body.cursor-on button { cursor: none; }
 /* ─────────── Footer ─────────── */
 .footer { position: relative; background: var(--ink); border-top: 1px solid rgba(255,255,255,0.14); padding-block: 72px 36px; overflow: hidden; }
 .footer .wrap { position: relative; z-index: 1; }
-.foot-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 40px; }
+.foot-grid { display: grid; grid-template-columns: 1.5fr repeat(4, 1fr); gap: 32px; }
+@media (max-width: 1100px) { .foot-grid { grid-template-columns: 1.4fr 1fr 1fr; } }
 .foot-brand img { width: 40px; margin-bottom: 18px; }
 .foot-col h5 { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dust); margin: 0 0 16px; font-weight: 600; }
 .foot-col a { display: block; font-size: 14px; color: var(--dust); padding: 6px 0; transition: color .2s; }
@@ -345,3 +368,70 @@ body.cursor-on a, body.cursor-on button { cursor: none; }
 .scroll-cue .line { width: 1px; height: 40px; background: linear-gradient(180deg, var(--fg), transparent); position: relative; overflow: hidden; }
 .scroll-cue .line::after { content: ""; position: absolute; top: -50%; left: 0; width: 100%; height: 50%; background: var(--fg); animation: scrolldn 1.8s var(--ease-io) infinite; }
 @keyframes scrolldn { 0%{top:-50%} 100%{top:100%} }
+
+/* ─────────── Keyboard access ───────────
+   There were no focus styles at all: tabbing through the apply form gave no
+   indication of where you were, which makes a multi-step form close to
+   unusable without a mouse. :focus-visible keeps the ring off mouse clicks. */
+:focus-visible {
+  outline: 2px solid var(--fg, #000);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+[data-band="ink"] :focus-visible,
+.nav :focus-visible,
+.m-menu :focus-visible,
+.footer :focus-visible { outline-color: #fff; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 1px; }
+
+/* Skip link — first tab stop on every page, so keyboard users don't walk the
+   whole navigation before reaching content. */
+.skip-link {
+  position: absolute; left: 12px; top: -60px; z-index: 1000;
+  background: #fff; color: #000; padding: 12px 18px; border-radius: 999px;
+  font-family: var(--font-display); font-weight: 700; font-size: 14px;
+  transition: top .2s ease;
+}
+.skip-link:focus { top: 12px; }
+
+/* ── reach us another way ────────────────────────────────────────────────
+   A form is not everyone's first choice. Telegram, phone and email sit
+   together under the application and beside the carrier form so nobody has
+   to finish a form to get in touch. */
+.reach {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin: 22px auto 0; max-width: 720px;
+}
+.reach-lab {
+  font-family: var(--font-mono, monospace); font-size: 11px; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--silver-dim, rgba(255,255,255,.55));
+  margin-right: 2px;
+}
+.reach-btn {
+  display: inline-flex; align-items: center; gap: 8px; text-decoration: none;
+  font-size: 14px; font-weight: 600; color: var(--fg, #fff);
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 999px; padding: 9px 16px;
+  transition: border-color .18s, background .18s, color .18s;
+}
+.reach-btn:hover { border-color: rgba(255,255,255,0.45); background: rgba(255,255,255,0.1); }
+.reach-btn svg { width: 15px; height: 15px; flex: none; opacity: .75; }
+.reach-btn.tg { background: #fff; color: #000; border-color: #fff; }
+.reach-btn.tg svg { opacity: 1; }
+.reach-btn.tg:hover { background: rgba(255,255,255,0.86); border-color: rgba(255,255,255,0.86); }
+.reach-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(255,255,255,0.28); }
+
+/* On a paper band the same strip has to invert. */
+[data-band="paper"] .reach-btn {
+  color: #000; background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.16);
+}
+[data-band="paper"] .reach-btn:hover { border-color: rgba(0,0,0,0.4); background: rgba(0,0,0,0.07); }
+[data-band="paper"] .reach-btn.tg { background: #000; color: #fff; border-color: #000; }
+
+.ok-tg { font-size: 14px; color: var(--silver-txt, rgba(255,255,255,.75)); margin: 14px 0 22px; }
+.ok-tg a { color: var(--fg, #fff); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 520px) {
+  .reach { gap: 8px; }
+  .reach-lab { width: 100%; margin-bottom: 2px; }
+}

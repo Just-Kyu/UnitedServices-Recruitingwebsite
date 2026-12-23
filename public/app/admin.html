@@ -28,7 +28,7 @@
     <button class="tab is-on" data-panel="today">Today</button>
     <button class="tab" data-panel="carriers">Carriers</button>
     <button class="tab" data-panel="drivers">Drivers</button>
-    <button class="tab" data-panel="board">Board</button>
+    <button class="tab" data-panel="board">Compliance</button>
     <button class="tab" data-panel="audit">Audit</button>
   </nav>
 
@@ -82,36 +82,21 @@
     <div id="driver-list"><div class="empty">Loading…</div></div>
   </section>
 
-  <!-- ═══════════════════ BOARD ═══════════════════ -->
+  <!-- ═══════════════════ COMPLIANCE ═══════════════════ -->
+  <!-- Offers and inbound leads are managed at /admin, which is the screen
+       built for that. What lives here is the part that screen does not do:
+       finding rows that carry a tag a job ad may not lawfully use. -->
   <section class="panel" id="panel-board">
-    <h2 class="qh">Public job board</h2>
-    <details class="addbox">
-      <summary>Add an offer</summary>
-      <form id="f-offer" class="card">
-        <div class="grid2">
-          <label class="field"><span>Company *</span><input name="company" required></label>
-          <label class="field"><span>Location</span><input name="location" placeholder="Columbus, OH"></label>
-          <label class="field"><span>Route</span><input name="route" placeholder="OTR"></label>
-          <label class="field"><span>Equipment</span><input name="equipment" placeholder="Dry Van"></label>
-          <label class="field"><span>Pay</span><input name="pay" placeholder="$0.62/mi"></label>
-          <label class="field"><span>Badge</span><input name="badge" value="Hiring now"></label>
-        </div>
-        <label class="field"><span>Tags <i class="hint">comma separated</i></span>
-          <input name="tags" placeholder="CDL-A, 2+ yrs, No-touch"></label>
-        <p class="hint">Describe the job, not the applicant. Tags that screen on
-           sex or age are refused — Title VII and the ADEA do not permit them in
-           a job ad.</p>
-        <label class="field"><span>Notes</span><textarea name="notes" rows="2"></textarea></label>
-        <div class="btn-row"><button class="b" type="submit">Add offer</button></div>
-        <div id="offer-msg"></div>
-      </form>
-    </details>
+    <h2 class="qh">Offers that screen on sex or age <span class="qn" id="n-flagged"></span></h2>
+    <p class="hint">Title VII and the ADEA do not permit a job ad to screen on
+       sex or age. New tags like these are refused when saved, so anything here
+       predates that rule. Stripping a tag leaves the rest of the offer alone.</p>
     <div id="offer-list"><div class="empty">Loading…</div></div>
 
-    <h2 class="qh">Inbound from the marketing site <span class="qn" id="n-leads"></span></h2>
-    <p class="hint">Applications and carrier enquiries from the public forms.
-       These are real people's contact details — they are visible to you alone.</p>
-    <div id="lead-list"><div class="empty">Loading…</div></div>
+    <h2 class="qh">Everything else</h2>
+    <p class="hint">Adding and editing offers, driver cards and the inbound
+       Apply / Partner queue all live on the content admin.</p>
+    <div class="btn-row"><a class="b ghost" href="../admin.html">Open /admin</a></div>
   </section>
 
   <!-- ═══════════════════ AUDIT ═══════════════════ -->

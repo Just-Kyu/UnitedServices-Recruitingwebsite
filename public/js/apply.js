@@ -95,6 +95,7 @@
     data.cls = val('cdl-class'); data.years = val('experience');
     data.equipment = [].map.call(root.querySelectorAll('.eq-opt.on'), function (o) { return o.textContent; }).join(', ') || '—';
     var routeSel = root.querySelector('#route-seg .seg-opt.on'); data.route = routeSel ? routeSel.textContent : '—';
+    var milesSel = root.querySelector('#miles-seg .seg-opt.on'); data.miles = milesSel ? milesSel.textContent : '—';
     var sapSel = root.querySelector('#sap-seg .seg-opt.on'); data.sap = sapSel ? sapSel.textContent : '—';
     data.location = val('location');
   }
@@ -141,6 +142,7 @@
         ? data.equipment.split(', ').filter(Boolean)
         : null,
       route: data.route && data.route !== '—' ? data.route : null,
+      weekly_miles: data.miles && data.miles !== '—' ? data.miles : null,
       sap_status: data.sap && data.sap !== '—' ? data.sap : null,
       location: data.location || null,
       notes: val('notes') || null,
@@ -155,12 +157,31 @@
       // Supabase not configured (e.g. opened as a static file or keys missing).
       // Still show the user a confirmation so the experience isn't broken.
       console.warn('Supabase not configured — driver lead not persisted.');
+      if (window.usrTrack) window.usrTrack('generate_lead', { form: 'driver_application', reference: ref });
       showSuccess(ref);
       return;
     }
-    sb.from('driver_leads').insert(row).then(function (res) {
-      if (res.error) console.warn('driver_leads insert failed:', res.error.message);
+    // A driver who sees a reference number believes they have applied. If the
+    // insert failed, nobody has their details — say so and give them a way
+    // through instead of handing out a number that means nothing.
+    function done(res) {
+      if (res.error) {
+        console.warn('driver_leads insert failed:', res.error.message);
+        showFailure();
+        return;
+      }
       showSuccess(ref);
+    }
+    // weekly_miles arrived after the table did. Until supabase/leads-extras.sql
+    // is run the column is missing, and an application must not be lost over a
+    // field nobody has asked for yet — so drop it and send the rest.
+    sb.from('driver_leads').insert(row).then(function (res) {
+      if (res.error && /weekly_miles/.test(res.error.message || '')) {
+        delete row.weekly_miles;
+        sb.from('driver_leads').insert(row).then(done);
+        return;
+      }
+      done(res);
     });
   }
   function localRef() { return (window.usrRef ? window.usrRef('USR') : 'USR-' + Math.floor(100000 + Math.random() * 899999)); }
@@ -170,7 +191,8 @@
     if (sum) {
       sum.innerHTML =
         line('Name', data.name) + line('License', data.cls) + line('Experience', data.years) +
-        line('Equipment', data.equipment) + line('Route', data.route) + line('SAP status', data.sap);
+        line('Equipment', data.equipment) + line('Route', data.route) +
+        line('Weekly miles', data.miles) + line('SAP status', data.sap);
     }
     var refEl = document.getElementById('ref-num'); if (refEl) refEl.textContent = ref;
     document.getElementById('apply-success').classList.add('show');
@@ -181,6 +203,29 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+  function showFailure() {
+    var shell = document.getElementById('apply-shell');
+    var box = document.getElementById('apply-error');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'apply-error';
+      box.className = 'apply-error';
+      box.innerHTML =
+        '<h3>We couldn\'t send your application</h3>' +
+        '<p>Something went wrong on our side — your details did not reach us, so please don\'t wait on a call. ' +
+        'Call, message or email us and we\'ll take it down directly, or try submitting again in a minute.</p>' +
+        '<div class="apply-error-row">' +
+          '<a class="btn btn-chrome" href="tel:+14402968338">Call (440) 296-8338</a>' +
+          '<a class="btn btn-ghost" href="https://t.me/UnitedServices_Recruiting" target="_blank" rel="noopener">Telegram</a>' +
+          '<a class="btn btn-ghost" href="mailto:recruiting@us-unitedservices.com">Email us</a>' +
+        '</div>';
+      (shell && shell.parentNode ? shell.parentNode : document.body).insertBefore(box, shell);
+    }
+    box.hidden = false;
+    if (navNext) { navNext.disabled = false; navNext.textContent = 'Try again'; }
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
   function line(k, v) { return '<div class="s-line"><span class="k">' + esc(k) + '</span><span class="v">' + esc(v || '—') + '</span></div>'; }
 
   goTo(0);

@@ -141,10 +141,16 @@
         ? '<span class="clear">SAP-cleared</span>'
         : '<span class="clear">' + escapeHtml(d.clearance || 'Clean record') + '</span>';
       var availPill = '<span class="pill live"><span class="dot"></span>Available</span>';
+      // PUBLIC BOARD — anyone can read this, including a driver's current
+      // employer. Names stay internal (admin only): a real name next to a
+      // location and a clearance status tells the world that a named person is
+      // job-hunting, and in the SAP case, why. Handles only out here.
       var name = d.handle || ('Driver #' + shortId(d.id));
+      var ref = '';
       return '<div class="card driver-card edge-top">' +
         '<div class="dc-top"><div class="dc-avatar">' + driverIco + '</div>' +
           '<div><div class="dc-id">' + escapeHtml(name) + '</div>' +
+          (ref ? '<div class="dc-ref">' + escapeHtml(ref) + '</div>' : '') +
           '<div class="dc-loc">' + escapeHtml(shortLocation(d.location)) + '</div></div></div>' +
         '<div class="dc-meta">' +
           '<div class="dc-line"><span class="lab">License</span><span class="val">' + escapeHtml(d.cdl_class || '—') + '</span></div>' +
@@ -170,7 +176,7 @@
   function go() {
     var sb = window.usrSupabase;
     sb.from('drivers')
-      .select('id, created_at, handle, cdl_class, years, exp_level, equipment, route, clearance, location')
+      .select('*')   // '*' so the new name column can't error the board out pre-migration
       .order('created_at', { ascending: false })
       .limit(120)
       .then(function (res) {
