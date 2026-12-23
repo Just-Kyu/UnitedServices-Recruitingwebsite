@@ -50,6 +50,8 @@
     A.one('#p-pay').value       = me.desired_pay || '';
     A.one('#p-available').value = me.available_from || '';
     A.one('#p-sap').checked     = !!me.sap_status;
+    // Defaults to on for a profile saved before the column existed.
+    A.one('#p-alerts').checked  = me.email_alerts !== false;
     chipsSet('#p-equipment', me.equipment);
     chipsSet('#p-routes', me.routes);
     chipsSet('#p-endorsements', me.endorsements);
@@ -131,6 +133,23 @@
       A.busy(btn, false);
       A.say('#profile-msg', A.clean(err), 'bad');
     });
+  });
+
+  // The alert toggle saves on its own: it is a preference, not part of the
+  // profile the carrier sees, and making someone press Save for it is a way
+  // to lose the setting.
+  A.one('#p-alerts').addEventListener('change', function () {
+    var on = this.checked;
+    if (!me) return;                      // nothing to save against yet
+    sb.from('driver_profiles').update({ email_alerts: on }).eq('id', me.id)
+      .then(function (r) {
+        if (r.error) { A.say('#profile-msg', A.clean(r.error), 'bad'); return; }
+        me.email_alerts = on;
+        A.say('#profile-msg', on
+          ? 'We will email you about new CDL requests.'
+          : 'Email alerts off. You will still be told when a carrier pays for your details.',
+          'ok');
+      });
   });
 
   A.one('#p-publish').addEventListener('click', function () {

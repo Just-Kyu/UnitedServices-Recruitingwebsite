@@ -291,12 +291,187 @@ async function stripeWebhook(request, env) {
   return json({ ok: true, ignored: event.type });
 }
 
+
+/* ─────────────────── email alerts ───────────────────
+ *
+ * Drained from the notifications outbox by a cron trigger. The database
+ * decides what is due, who it goes to and whether it is still worth sending;
+ * this file only renders and posts it.
+ */
+
+const SIGNOFF =
+`United Services Recruiting
+https://us-unitedservices.com`;
+
+function link(env, path) { return (env.SITE_URL || 'https://us-unitedservices.com') + path; }
+
+// Both sides of this marketplace are people who do not sit in a browser all
+// day. Every email says so and points at the phone.
+const PHONE_FIRST =
+  'Neither side of this checks the site often. If you have a phone number, ' +
+  'call it — do not wait for a reply here.';
+
+function render(kind, p, env) {
+  const who = p.carrier || 'A carrier';
+  const at = p.carrier_at ? ` (${p.carrier_at})` : '';
+
+  if (kind === 'cdl_requested') {
+    return {
+      subject: `${who} asked for your CDL details`,
+      text:
+`${p.driver_name ? p.driver_name + ',' : 'Hello,'}
+
+${who}${at} has asked to see your CDL details on United Services.
+${p.verified ? 'This company is verified — we confirmed they control the contact address FMCSA holds for their USDOT number.'
+             : 'This company is NOT verified. We could not confirm they control the contact address FMCSA holds for their USDOT number. It is your call whether to share anything with them.'}
+
+If you approve, they get your CDL number, date of birth, and the issue and
+expiry dates — enough to run an MVR and PSP check. They do NOT get your name,
+phone number or email. A carrier pays for those separately, and only after
+their checks come back clean.
+
+Approve or decline:
+${link(env, '/app/driver.html#requests')}
+
+Nothing is shared until you tick the consent box and approve. You can revoke
+it later.
+
+${SIGNOFF}`
+    };
+  }
+
+  if (kind === 'cdl_approved' || kind === 'cdl_declined') {
+    const ok = kind === 'cdl_approved';
+    return {
+      subject: ok ? 'A driver approved your CDL request' : 'A driver declined your CDL request',
+      text:
+`${ok
+  ? `A driver has approved your request. Their CDL number, date of birth and licence dates are on your dashboard — enough to run MVR and PSP yourself.
+
+Running those checks, and deciding what the results mean, is yours to do. We do not run them and we do not advise on them.
+
+If the driver clears your checks, you can then pay to reveal their name, phone number and email.`
+  : `A driver has declined your request. Nothing was shared and nothing was charged.
+
+Drivers decline for all sorts of reasons — most often they have already taken a job. ${p.carrier ? '' : ''}If your company is not yet verified, verifying it tends to help: drivers can see which companies we have confirmed.`}
+
+${link(env, '/app/carrier.html#requests')}
+
+${SIGNOFF}`
+    };
+  }
+
+  if (kind === 'contact_unlocked') {
+    return {
+      subject: `${who} now has your contact details — expect a call`,
+      text:
+`${p.driver_name ? p.driver_name + ',' : 'Hello,'}
+
+${who}${at} has paid to receive your name, phone number and email address.
+They passed the checks you consented to, and they are expected to call you.
+
+${PHONE_FIRST}
+${p.carrier_phone ? `
+Their number, if you want to call first: ${p.carrier_phone}
+` : ''}
+You are marked "in contact" with them for a short while, so other carriers
+will not approach you at the same time. If they do not reach you within
+48 hours that flag is released automatically and you are back on the board.
+
+${link(env, '/app/driver.html')}
+
+${SIGNOFF}`
+    };
+  }
+
+  if (kind === 'contact_prompt' || kind === 'contact_prompt_last') {
+    const last = kind === 'contact_prompt_last';
+    return {
+      subject: last ? 'Last call: did you contact this driver?'
+                    : 'Did you contact this driver?',
+      text:
+`${last ? 'This is the last reminder before the driver is released.' : ''}
+
+You paid to reveal a driver's contact details. Did you reach them?
+
+Not contacting the driver within 48 hours may release their "in contact" flag,
+and the driver will then be able to apply for other jobs. You keep their
+details either way — this only decides whether other carriers may approach
+them.
+
+${PHONE_FIRST}
+
+Answer here:
+${link(env, '/app/carrier.html#contacts')}
+
+${SIGNOFF}`
+    };
+  }
+
+  return null;
+}
+
+async function sendMail(env, to, subject, text) {
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.RESEND_API_KEY}` },
+    body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text })
+  });
+  if (!res.ok) throw new Error((await res.text()).slice(0, 300));
+}
+
+async function drain(env, limit) {
+  const missing = need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'RESEND_API_KEY', 'MAIL_FROM']);
+  if (missing) return { error: `Not configured (missing ${missing.join(', ')})` };
+
+  const key = env.SUPABASE_SERVICE_KEY;
+
+  // Anything the last run left mid-flight, and the 48-hour reminders.
+  await pg(env, 'requeue_stuck_notifications', {}, key).catch(() => null);
+  await pg(env, 'queue_contact_reminders', {}, key).catch(() => null);
+
+  const due = (await pg(env, 'claim_notifications', { p_limit: limit || 25 }, key)) || [];
+  let sent = 0, failed = 0, unknown = 0;
+
+  for (const n of due) {
+    const mail = render(n.kind, n.payload || {}, env);
+    if (!mail) {
+      unknown++;
+      await pg(env, 'finish_notification',
+        { p_id: n.id, p_ok: false, p_error: `no template for ${n.kind}` }, key).catch(() => null);
+      continue;
+    }
+    try {
+      await sendMail(env, n.to_email, mail.subject, mail.text);
+      sent++;
+      await pg(env, 'finish_notification', { p_id: n.id, p_ok: true }, key);
+    } catch (e) {
+      failed++;
+      // Leave it queued for the next run; the database backs it off.
+      await pg(env, 'finish_notification',
+        { p_id: n.id, p_ok: false, p_error: e.message }, key).catch(() => null);
+    }
+  }
+  return { claimed: due.length, sent, failed, unknown };
+}
+
+// Manual drain, for setup and for proving the pipe works. Guarded by a shared
+// secret rather than a session: a cron has no user to sign in as.
+async function drainEndpoint(request, env) {
+  if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+  if (!env.CRON_SECRET) return json({ error: 'CRON_SECRET is not set' }, 503);
+  if (bearer(request) !== env.CRON_SECRET) return json({ error: 'Not authorised' }, 401);
+  const out = await drain(env, 25);
+  return json(out, out.error ? 503 : 200);
+}
+
 /* ─────────────────── router ─────────────────── */
 
 const ROUTES = {
   '/api/send-verification': sendVerification,
   '/api/checkout': checkout,
-  '/api/stripe-webhook': stripeWebhook
+  '/api/stripe-webhook': stripeWebhook,
+  '/api/drain-notifications': drainEndpoint
 };
 
 export default {
@@ -311,6 +486,13 @@ export default {
     if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
 
     return env.ASSETS.fetch(request);
+  },
+
+  // Cloudflare cron. Drains the outbox; see wrangler.jsonc for the schedule.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(drain(env, 50).then(function (r) {
+      console.log('notification drain', JSON.stringify(r));
+    }));
   }
 };
 

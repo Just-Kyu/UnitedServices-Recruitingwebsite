@@ -37,11 +37,17 @@ node ../tests/admin-check.js     # the operations portal
   add-offer form refuses them before the round trip
 - a signed-in non-admin gets a plain refusal and **no admin query is attempted**
 
-`worker/verify.test.mjs` is separate and needs no server:
+Two Node suites need no server:
 
 ```bash
 node worker/verify.test.mjs      # Stripe webhook signature verification
+node worker/mail.test.mjs        # every notification email template
 ```
+
+`mail.test.mjs` renders all six templates, including with an empty payload, and
+asserts the exclusivity email carries the required 48-hour wording verbatim,
+that an unverified carrier is called out to the driver, and that the emails
+push phone contact rather than the site.
 
 It checks a genuine signature passes and that a tampered body, a foreign
 secret, a stale or future timestamp, a truncated digest and a malformed

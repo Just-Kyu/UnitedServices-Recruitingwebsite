@@ -9,7 +9,8 @@ Supabase → SQL Editor → New query → run these two, in order:
 1. `supabase/marketplace-schema.sql` — tables, tier rules, RLS
 2. `supabase/marketplace-carriers.sql` — carrier registration and verification
 3. `supabase/marketplace-billing.sql` — credit purchases and refunds
-4. `supabase/admin-rebuild.sql` — the operations portal. **Run this one last.**
+4. `supabase/marketplace-notifications.sql` — email alerts
+5. `supabase/admin-rebuild.sql` — the operations portal. **Run this one last.**
    It also closes a hole in `admin-schema.sql`, whose policies let *any*
    signed-in user read the inbound driver applications. See `ADMIN-SETUP.md`.
 
@@ -104,6 +105,7 @@ wrangler secret put SUPABASE_SERVICE_KEY   # Supabase → Settings → API → s
 wrangler secret put RESEND_API_KEY         # resend.com → API Keys
 wrangler secret put STRIPE_SECRET_KEY      # Stripe → Developers → API keys
 wrangler secret put STRIPE_WEBHOOK_SECRET  # from the webhook you add below
+wrangler secret put CRON_SECRET            # any long random string: openssl rand -hex 32
 ```
 
 `SUPABASE_URL`, `MAIL_FROM` and `SITE_URL` are plain vars in `wrangler.jsonc`.
@@ -143,7 +145,50 @@ Two things the code already handles, worth knowing about:
   under the payment intent for exactly that reason, so a refund can find its
   purchase with nothing but what Stripe sends.
 
-## 9. Verify it works
+## 9. Email alerts
+
+`marketplace-notifications.sql` adds an outbox table. Triggers write to it in
+the same transaction as the event, and a Cloudflare cron drains it every five
+minutes — `"triggers": { "crons": ["*/5 * * * *"] }` in `wrangler.jsonc`, which
+is free on Workers. Nothing extra to schedule.
+
+Who gets what:
+
+| Event | Goes to | When |
+|---|---|---|
+| A carrier asks for a driver's CDL | driver | after 10 min, **only if they have not been back since** |
+| Driver approves or declines | carrier | at once |
+| A carrier pays to reveal contact details | driver | at once |
+| "Did you contact this driver?" | carrier | 1 hour after the unlock |
+| Last call before auto-release | carrier | within 12 hours of the 48-hour deadline |
+
+Two rules the drain applies, both at send time rather than queue time:
+
+- **Only when they are not online.** A driver who opened the portal after the
+  request landed has already seen it, so the email is dropped. This is why the
+  CDL alert waits ten minutes instead of firing instantly.
+- **Only if it still matters.** A request already answered, or an exclusivity
+  prompt the carrier already responded to, is dropped rather than delivered
+  late and wrong.
+
+Failures retry with a growing delay and give up after four attempts. A row
+stuck mid-send because the Worker died is put back by the next run.
+
+Drivers can turn the CDL alert off in their portal. They are still told when a
+carrier pays for their details — that one is about their own personal data, not
+a marketing preference.
+
+To test the pipe without waiting for the cron:
+
+```bash
+curl -X POST https://us-unitedservices.com/api/drain-notifications \
+  -H "Authorization: Bearer $CRON_SECRET"
+```
+
+On Resend's free tier this is 3,000 emails a month and 100 a day, which is well
+clear of what this volume needs.
+
+## 10. Verify it works
 
 
 
@@ -164,9 +209,13 @@ reach nothing.
 - **It does not charge for a CDL request.** The gate is a credit balance
   covering the reveal price, so a harvester needs a real card and a real
   transaction before asking for a single licence number.
-- **It does not email drivers when a carrier asks for their CDL.** They have to
-  open the portal to see the request. Drivers do not check this site daily, so
-  this matters more than it sounds and is the next thing worth building.
+- **It does not send email itself.** Triggers write to the `notifications`
+  outbox; a Worker on a cron sends. If that cron is not running, drivers are
+  never told a carrier asked for their CDL, and carriers are never asked
+  whether they made contact — which means the 48-hour auto-release is
+  releasing people who were never asked the question. Check step 9.
+- **It does not push or text.** Email only. Both sides of this are people who
+  do not sit in a browser, which is why every message says to use the phone.
 - **It does not replace the carrier's own FCRA paperwork.** The consent stored
   in `cdl_requests.consent_text` is the driver authorising *this platform* to
   pass their licence details to *that carrier*. The carrier still owes its own
