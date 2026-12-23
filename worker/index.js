@@ -384,6 +384,29 @@ ${SIGNOFF}`
     };
   }
 
+  if (kind === 'no_contact_refunded') {
+    return {
+      subject: 'A carrier could not reach you',
+      text:
+`${p.driver_name ? p.driver_name + ',' : 'Hello,'}
+
+${who} paid to receive your contact details and has now told us they could
+not reach you. They have been refunded, and you are back on the board.
+
+Nothing is wrong with your account and this is not a mark against you. But it
+is worth checking one thing: if the phone number or email on your profile is
+out of date, every carrier who pays for it will hit the same wall, and they
+will stop paying.
+
+Check your details:
+${link(env, '/app/driver.html')}
+
+${PHONE_FIRST}
+
+${SIGNOFF}`
+    };
+  }
+
   if (kind === 'contact_prompt' || kind === 'contact_prompt_last') {
     const last = kind === 'contact_prompt_last';
     return {

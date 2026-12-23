@@ -467,7 +467,7 @@
         host.innerHTML = rows.map(ccard).join('');
         A.all('[data-reveal]').forEach(function (b) { b.addEventListener('click', reveal); });
         A.all('[data-confirm]').forEach(function (b) { b.addEventListener('click', confirmContact); });
-        rows.forEach(function (x) { autoReveal(x.driver_id); });
+        rows.forEach(function (x) { autoReveal(x.driver_id); refundBox(x); });
       });
   }
 
@@ -506,7 +506,60 @@
       '</div>' +
       '<div id="contact-' + A.esc(u.driver_id) + '"><span class="spin"></span></div>' +
       prompt +
+      '<div id="refund-' + A.esc(u.id) + '"></div>' +
     '</div>';
+  }
+
+  // Whether this unlock can be claimed back is a server decision -- it depends
+  // on the waiting period, on whether this carrier said they made contact, and
+  // on their refund history. The page asks rather than guesses.
+  function refundBox(u) {
+    if (u.refunded_at) {
+      A.one('#refund-' + u.id).innerHTML =
+        '<div class="note ok">Refunded. You keep their details.</div>';
+      return;
+    }
+    A.rpc('refund_eligibility', { p_unlock: u.id }).then(function (rows) {
+      var e = rows && rows[0], host = A.one('#refund-' + u.id);
+      if (!e || !host) return;
+
+      if (!e.can_claim) {
+        // Only worth saying while the clock is still running.
+        if (e.reason && /can claim this back from|already with support/.test(e.reason)) {
+          host.innerHTML = '<p class="hint">' + A.esc(e.reason) + '</p>';
+        }
+        return;
+      }
+      host.innerHTML =
+        '<div class="note">' +
+          '<b>Never heard back?</b> You can claim your ' + e.credits +
+          ' credits back. You keep their details either way — we cannot un-share ' +
+          'those — so this is about not paying for a dead end.' +
+          (e.needs_review ? '<br><i class="hint">' + A.esc(e.reason) + '</i>' : '') +
+        '</div>' +
+        '<div class="btn-row" style="gap:8px">' +
+          '<input class="note-in" id="rwhy-' + u.id +
+            '" placeholder="When did you call, and on what number?">' +
+          '<button class="b sm ghost" data-refund="' + u.id + '">Claim ' + e.credits + ' back</button>' +
+        '</div><div id="rmsg-' + u.id + '"></div>';
+
+      host.querySelector('[data-refund]').addEventListener('click', function () {
+        var btn = this;
+        A.busy(btn, true);
+        A.rpc('claim_no_contact_refund', {
+          p_unlock: u.id,
+          p_detail: (A.one('#rwhy-' + u.id) || {}).value || ''
+        }).then(function (rows) {
+          var r = rows && rows[0];
+          A.say('#rmsg-' + u.id, r ? r.message : 'Done.', r && r.under_review ? 'warn' : 'ok');
+          btn.remove();
+          return Promise.all([reload(), contacts()]);
+        }).catch(function (err) {
+          A.busy(btn, false);
+          A.say('#rmsg-' + u.id, A.clean(err), 'bad');
+        });
+      });
+    }).catch(function () { /* eligibility is advisory; never break the card */ });
   }
 
   // Paid for already, so there is nothing to gate behind another click.

@@ -12,3 +12,15 @@ do $$ begin create role anon nologin;          exception when duplicate_object t
 do $$ begin create role authenticated nologin; exception when duplicate_object then null; end $$;
 do $$ begin create role service_role nologin;  exception when duplicate_object then null; end $$;
 grant usage on schema public to anon, authenticated, service_role;
+
+-- Supabase hands anon and authenticated full table privileges on the public
+-- schema, and sets default privileges so every table created later gets them
+-- too. Without these lines the local database is STRICTER than production,
+-- and a table protected only by "nobody granted it" passes here and is wide
+-- open live. Mirror the real thing so the suites test what actually ships.
+grant all on all tables    in schema public to anon, authenticated, service_role;
+grant all on all sequences in schema public to anon, authenticated, service_role;
+alter default privileges in schema public
+  grant all on tables    to anon, authenticated, service_role;
+alter default privileges in schema public
+  grant all on sequences to anon, authenticated, service_role;

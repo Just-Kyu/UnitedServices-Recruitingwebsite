@@ -143,9 +143,26 @@ select full_name, phone from get_driver_contact('dddddddd-0000-0000-0000-0000000
 
 \echo '=== 17. anon is locked out of everything ==='
 reset role; set role anon; set test.uid = '';
-do $$ begin perform count(*) from driver_profiles; raise exception 'SECURITY FAIL: anon read driver_profiles' using errcode = 'triggered_action_exception'; exception when triggered_action_exception then raise;
-          when insufficient_privilege then raise notice 'PASS: anon denied driver_profiles'; when others then raise notice 'PASS: anon blocked (%)', sqlerrm; end $$;
-do $$ begin perform count(*) from driver_search; raise exception 'SECURITY FAIL: anon read driver_search' using errcode = 'triggered_action_exception'; exception when triggered_action_exception then raise;
+-- Either outcome is safe: denied outright, or allowed through to RLS, which
+-- filters every row away. What must never happen is a row coming back.
+do $$ declare n int; begin
+  select count(*) into n from driver_profiles;
+  if n > 0 then
+    raise exception 'SECURITY FAIL: anon read % driver_profiles rows', n
+      using errcode = 'triggered_action_exception';
+  end if;
+  raise notice 'PASS: anon sees no driver_profiles (RLS returned 0 rows)';
+exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: anon denied driver_profiles';
+          when others then raise notice 'PASS: anon blocked (%)', sqlerrm; end $$;
+do $$ declare n int; begin
+  select count(*) into n from driver_search;
+  if n > 0 then
+    raise exception 'SECURITY FAIL: anon read % driver_search rows', n
+      using errcode = 'triggered_action_exception';
+  end if;
+  raise notice 'PASS: anon sees no driver_search rows';
+exception when triggered_action_exception then raise;
           when others then raise notice 'PASS: anon blocked from driver_search'; end $$;
 do $$ begin perform cdl_key(); raise exception 'SECURITY FAIL: anon read cdl_key' using errcode = 'triggered_action_exception'; exception when triggered_action_exception then raise;
           when others then raise notice 'PASS: cdl_key not callable'; end $$;

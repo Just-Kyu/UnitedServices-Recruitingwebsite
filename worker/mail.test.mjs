@@ -23,6 +23,7 @@ const CASES = {
   cdl_declined:  { carrier: 'Premier Trucking Group', status: 'declined' },
   contact_unlocked: { driver_name: 'Marcus Webb', carrier: 'Premier Trucking Group',
                       carrier_at: 'Columbus, OH', carrier_phone: '614-555-0100' },
+  no_contact_refunded: { driver_name: 'Marcus Webb', carrier: 'Premier Trucking Group' },
   contact_prompt:      { carrier: 'Premier Trucking Group' },
   contact_prompt_last: { carrier: 'Premier Trucking Group' }
 };
@@ -69,6 +70,13 @@ check('an unverified carrier is called out in capitals',
 for (const k of ['contact_unlocked', 'contact_prompt', 'contact_prompt_last']) {
   check(`${k} puts phone contact first`, render(k, CASES[k], env).text.includes(PHONE_FIRST));
 }
+// The driver is told why, without being blamed for it.
+const nc = render('no_contact_refunded', CASES.no_contact_refunded, env).text;
+check('the no-contact notice tells the driver to check their number',
+  /phone number or email on your profile is\s*\n?out of date/.test(nc));
+check('and does not treat it as the driver\'s fault',
+  /not a mark against you/.test(nc));
+
 const unlocked = render('contact_unlocked', CASES.contact_unlocked, env).text;
 check('the driver is given the carrier number to call', /614-555-0100/.test(unlocked));
 check('contact_unlocked works without a carrier phone',
