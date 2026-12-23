@@ -1,0 +1,96 @@
+\set ON_ERROR_STOP on
+\pset pager off
+set client_min_messages = notice;
+
+insert into app_secrets(key,value) values ('cdl_key','test-key-0123456789abcdef') on conflict do nothing;
+
+insert into auth.users (id,email) values
+  ('aa000000-0000-0000-0000-000000000001','owner@premier.com'),
+  ('aa000000-0000-0000-0000-000000000002','unver@x.com');
+insert into profiles (id,role) values
+  ('aa000000-0000-0000-0000-000000000001','carrier'),
+  ('aa000000-0000-0000-0000-000000000002','carrier');
+insert into carriers (id,usdot,legal_name,status,credits) values
+  ('cc000000-0000-0000-0000-000000000001',111111,'VERIFIED FREIGHT LLC','verified',0),
+  ('cc000000-0000-0000-0000-000000000002',222222,'UNVERIFIED LLC','unverified',0);
+insert into carrier_users (carrier_id,user_id,is_owner) values
+  ('cc000000-0000-0000-0000-000000000001','aa000000-0000-0000-0000-000000000001',true),
+  ('cc000000-0000-0000-0000-000000000002','aa000000-0000-0000-0000-000000000002',true);
+
+\echo '=== 1. price comes from the server, not the page ==='
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
+select pack_id, credits, price_cents, is_starter, eligible from checkout_quote('starter_60');
+select pack_id, credits, price_cents, eligible from checkout_quote('pack_500');
+
+\echo '=== 2. a pack that does not exist is refused ==='
+do $$ begin
+  perform checkout_quote('pack_free_lol');
+  raise exception 'SECURITY FAIL: unknown pack accepted' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', sqlerrm; end $$;
+
+\echo '=== 3. unverified carriers cannot buy ==='
+set test.uid = 'aa000000-0000-0000-0000-000000000002';
+select eligible, reason from checkout_quote('pack_100');
+
+\echo '=== 4. the browser cannot grant itself credits ==='
+set test.uid = 'aa000000-0000-0000-0000-000000000001';
+do $$ begin
+  perform grant_pack_credits('cc000000-0000-0000-0000-000000000001','pack_500','free_money');
+  raise exception 'SECURITY FAIL: authenticated granted credits' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: grant_pack_credits denied to authenticated';
+          when others then raise notice 'PASS: blocked (%)', sqlerrm; end $$;
+do $$ begin
+  perform refund_pack_credits('x');
+  raise exception 'SECURITY FAIL: authenticated called refund' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: refund_pack_credits denied to authenticated';
+          when others then raise notice 'PASS: blocked (%)', sqlerrm; end $$;
+
+\echo '=== 5. the webhook grants them, and the ledger records it ==='
+reset role;
+select credited, balance, already_done from grant_pack_credits(
+  'cc000000-0000-0000-0000-000000000001','pack_100','cs_test_AAA', 9600);
+select delta, balance_after, reason, pack_id, stripe_payment_id from credit_ledger;
+
+\echo '=== 6. Stripe retries the same event: no second grant ==='
+select credited, balance, already_done from grant_pack_credits(
+  'cc000000-0000-0000-0000-000000000001','pack_100','cs_test_AAA', 9600);
+select count(*) as ledger_rows, (select credits from carriers where usdot=111111) as balance
+  from credit_ledger;
+
+\echo '=== 7. starter pack: 3 claims per USDOT, then checkout refuses ==='
+select grant_pack_credits('cc000000-0000-0000-0000-000000000001','starter_60','cs_s1') is not null as c1;
+select grant_pack_credits('cc000000-0000-0000-0000-000000000001','starter_60','cs_s2') is not null as c2;
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
+select eligible as still_eligible_after_2 from checkout_quote('starter_60');
+reset role;
+select grant_pack_credits('cc000000-0000-0000-0000-000000000001','starter_60','cs_s3') is not null as c3;
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
+select eligible, reason from checkout_quote('starter_60');
+reset role;
+select usdot, claim_count from intro_claims;
+
+\echo '=== 8. a 4th starter that slips through is still credited, and flagged ==='
+select credited from grant_pack_credits('cc000000-0000-0000-0000-000000000001','starter_60','cs_s4');
+select action from audit_log where action = 'starter_pack_over_cap';
+
+\echo '=== 9. refund takes the credits back ==='
+select removed, balance from refund_pack_credits('cs_test_AAA','refund');
+select delta, reason from credit_ledger where reason = 'refund';
+
+\echo '=== 10. refunding twice does nothing the second time ==='
+select removed from refund_pack_credits('cs_test_AAA','refund');
+
+\echo '=== 11. a refund for an unknown payment is refused, not silently zero ==='
+do $$ begin
+  perform refund_pack_credits('cs_never_happened');
+  raise exception 'SECURITY FAIL: refunded a payment that does not exist' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', sqlerrm; end $$;
+
+\echo '=== 12. refund never pushes a spent-down balance negative ==='
+update carriers set credits = 10 where usdot = 111111;
+select removed, balance from refund_pack_credits('cs_s1','refund');
+select credits >= 0 as never_negative from carriers where usdot = 111111;

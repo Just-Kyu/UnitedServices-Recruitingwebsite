@@ -8,6 +8,7 @@ Supabase → SQL Editor → New query → run these two, in order:
 
 1. `supabase/marketplace-schema.sql` — tables, tier rules, RLS
 2. `supabase/marketplace-carriers.sql` — carrier registration and verification
+3. `supabase/marketplace-billing.sql` — credit purchases and refunds
 
 It is safe to re-run; every statement is `if not exists` / `create or replace`,
 and re-running will not duplicate the seeded prices or drop data.
@@ -98,13 +99,50 @@ Only the service-role key can reach it, and that key must never be in a page.
 ```bash
 wrangler secret put SUPABASE_SERVICE_KEY   # Supabase → Settings → API → service_role
 wrangler secret put RESEND_API_KEY         # resend.com → API Keys
+wrangler secret put STRIPE_SECRET_KEY      # Stripe → Developers → API keys
+wrangler secret put STRIPE_WEBHOOK_SECRET  # from the webhook you add below
 ```
 
-`SUPABASE_URL` and `MAIL_FROM` are plain vars in `wrangler.jsonc`. Until all
-four are set, the endpoint returns 503 and the carrier is pointed at the phone
-path instead of failing silently.
+`SUPABASE_URL`, `MAIL_FROM` and `SITE_URL` are plain vars in `wrangler.jsonc`.
+Each endpoint returns 503 naming what it is missing rather than failing
+silently, so a half-configured deploy says so.
 
-## 8. Verify it works
+## 8. Add the Stripe webhook
+
+Stripe → Developers → Webhooks → Add endpoint:
+
+- URL: `https://us-unitedservices.com/api/stripe-webhook`
+- Events: `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`, `charge.refunded`,
+  `charge.dispute.created`
+
+Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+
+**The webhook is what grants credits, not the page the customer comes back
+to.** A success URL is just a URL — the customer can close the tab before it
+loads, and anyone can visit it without paying. If the webhook is not
+configured, cards are charged and no credits appear.
+
+Test it with the Stripe CLI before taking a real payment:
+
+```bash
+stripe listen --forward-to localhost:8788/api/stripe-webhook
+stripe trigger checkout.session.completed
+```
+
+Two things the code already handles, worth knowing about:
+
+- Stripe retries until it gets a 2xx, and will deliver the same event twice.
+  Purchases are keyed on the payment intent with a unique index, so a repeat
+  delivery credits nothing.
+- Refunds and disputes arrive against the *charge*, which carries the payment
+  intent but none of the checkout session's metadata. Purchases are filed
+  under the payment intent for exactly that reason, so a refund can find its
+  purchase with nothing but what Stripe sends.
+
+## 9. Verify it works
+
+
 
 Before trusting any of this, run both suites in `supabase/tests/` against a
 local Postgres. They check all three tiers, the harvesting guard, exclusivity,
@@ -123,9 +161,6 @@ reach nothing.
 - **It does not charge for a CDL request.** The gate is a credit balance
   covering the reveal price, so a harvester needs a real card and a real
   transaction before asking for a single licence number.
-- **Card payment is not connected.** The credit packs render and the prices
-  are real, but the buy button says so rather than pretending. Stripe is the
-  last piece before launch.
 - **It does not email drivers when a carrier asks for their CDL.** They have to
   open the portal to see the request. Drivers do not check this site daily, so
   this matters more than it sounds and is the next thing worth building.

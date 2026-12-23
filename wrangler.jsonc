@@ -10,6 +10,7 @@
   },
   "vars": {
     "SUPABASE_URL": "https://murjqizyaphgizgbkhlm.supabase.co",
-    "MAIL_FROM": "United Services <verify@us-unitedservices.com>"
+    "MAIL_FROM": "United Services <verify@us-unitedservices.com>",
+    "SITE_URL": "https://us-unitedservices.com"
   }
 }

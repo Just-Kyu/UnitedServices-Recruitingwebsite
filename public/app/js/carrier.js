@@ -583,18 +583,69 @@
     });
   }
 
-  // Checkout is not wired up yet. Saying so is better than a button that
-  // silently does nothing.
   function buy() {
-    var id = this.dataset.pack;
+    var btn = this, id = btn.dataset.pack;
     if (!verified()) {
       A.say('#pack-msg', 'Verify your company before buying credits.', 'warn');
       return;
     }
-    A.say('#pack-msg',
-      'Card payment is not connected yet — this is the last piece before launch. ' +
-      'Contact support to be invoiced for the ' + id.replace(/_/g, ' ') + ' pack in the meantime.',
-      'warn');
+    A.busy(btn, true);
+    A.say('#pack-msg', '');
+
+    sb.auth.getSession().then(function (s) {
+      var tok = s.data && s.data.session && s.data.session.access_token;
+      if (!tok) throw new Error('Your session expired — sign in again.');
+      // Only the pack id goes up. The server looks the price up and re-checks
+      // eligibility; a price posted from here would be a price anyone could
+      // choose.
+      return fetch('/api/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ pack_id: id })
+      });
+    }).then(function (r) {
+      return r.json().then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok || !res.j.url) throw new Error(res.j.error || 'Could not start checkout');
+      location.href = res.j.url;      // off to Stripe
+    }).catch(function (err) {
+      A.busy(btn, false);
+      A.say('#pack-msg', A.clean(err), 'bad');
+    });
+  }
+
+  // Coming back from Stripe. The redirect is not proof of anything — the
+  // webhook is what credits the account — so this waits for the balance to
+  // move rather than claiming success.
+  function settled() {
+    var q = new URLSearchParams(location.search);
+    if (!q.has('paid')) return;
+    history.replaceState(null, '', location.pathname + '#credits');
+
+    if (q.get('paid') !== '1') {
+      A.say('#pack-msg', 'Checkout cancelled. Nothing was charged.', 'warn');
+      return;
+    }
+
+    var before = carrier ? carrier.credits : 0;
+    A.say('#pack-msg', 'Payment received. Adding your credits…', 'ok');
+
+    var tries = 0;
+    (function poll() {
+      tries++;
+      reload().then(function () {
+        if (carrier && carrier.credits > before) {
+          A.say('#pack-msg', 'Added. Your balance is now ' + carrier.credits + ' credits.', 'ok');
+        } else if (tries < 8) {
+          setTimeout(poll, 1500);
+        } else {
+          A.say('#pack-msg',
+            'Stripe took the payment but the credits have not landed yet. They usually ' +
+            'arrive within a minute — reload this page shortly. If they still are not ' +
+            'here, contact support and nothing will be lost.', 'warn');
+        }
+      });
+    })();
   }
 
   /* ════════════════════ boot ════════════════════ */
@@ -637,6 +688,7 @@
 
     return reload().then(function () {
       if (!carrier) return null;
+      settled();
       return Promise.all([supply().then(search), requests(), contacts()]);
     });
   }).catch(function (err) {
