@@ -9,6 +9,9 @@ Supabase → SQL Editor → New query → run these two, in order:
 1. `supabase/marketplace-schema.sql` — tables, tier rules, RLS
 2. `supabase/marketplace-carriers.sql` — carrier registration and verification
 3. `supabase/marketplace-billing.sql` — credit purchases and refunds
+4. `supabase/admin-rebuild.sql` — the operations portal. **Run this one last.**
+   It also closes a hole in `admin-schema.sql`, whose policies let *any*
+   signed-in user read the inbound driver applications. See `ADMIN-SETUP.md`.
 
 It is safe to re-run; every statement is `if not exists` / `create or replace`,
 and re-running will not duplicate the seeded prices or drop data.

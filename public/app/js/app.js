@@ -136,7 +136,7 @@
 
     home: function (role) {
       return role === 'carrier' ? 'carrier.html'
-           : role === 'admin'   ? '../admin.html'
+           : role === 'admin'   ? 'admin.html'
            : 'driver.html';
     },
 

@@ -6,6 +6,8 @@ const PAGES = [
   ['/app/index.html',   'router'],
   ['/app/driver.html',  'driver portal'],
   ['/app/carrier.html', 'carrier portal'],
+  ['/app/admin.html',   'operations portal'],
+  ['/admin.html',       'old admin (redirects)'],
   ['/index.html',       'marketing home'],
   ['/offers.html',      'offers']
 ];
