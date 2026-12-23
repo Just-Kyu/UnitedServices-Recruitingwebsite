@@ -122,17 +122,61 @@ Use **test mode** first. Everything below works identically with test keys.
 
 ---
 
-## 5. Resend, for email
+## 5. Resend, and Supabase SMTP
+
+Two separate things send email, and **both** need setting up. Missing the
+second one is silent and fatal.
+
+### 5a. Resend — for the Worker's mail
+
+This covers carrier verification codes, CDL request alerts and the
+exclusivity prompts.
 
 1. Create an account, add the domain `us-unitedservices.com`.
 2. Add the DKIM and SPF records Resend gives you to Cloudflare DNS.
 3. Wait for Resend to show the domain **verified** — until it does, mail is
    silently dropped or lands in spam.
-4. Create an API key.
+4. Create an API key (used in step 6).
 
 Free tier is 3,000 a month / 100 a day, which is ample at this volume.
 
----
+### 5b. Supabase custom SMTP — for sign-up confirmation
+
+**Sign-up confirmation email is sent by Supabase, not by the Worker.** On a
+project with no custom SMTP configured, Supabase:
+
+> "will refuse to deliver messages to addresses that are not part of the
+> project's team"
+
+and caps sending at **2 messages per hour** on every plan. Supabase says the
+built-in sender "is not meant for production use".
+
+So until this is configured, **nobody outside your own team can complete
+sign-up.** They get an account they can never confirm, and therefore never
+sign in to. No error is shown — the email simply never arrives.
+
+**Supabase → Authentication → Emails → SMTP Settings → enable custom SMTP**,
+pointed at the Resend account from 5a:
+
+| Field | Value |
+|---|---|
+| Host | `smtp.resend.com` |
+| Port | `465` |
+| Username | `resend` |
+| Password | your Resend API key |
+| Sender email | `verify@us-unitedservices.com` |
+| Sender name | `United Services` |
+
+Enabling custom SMTP raises the limit to 30/hour; raise it further under
+**Rate Limits** if sign-ups need it.
+
+**Check:** sign up with an address that is *not* a Supabase team member and
+that you can actually read. The confirmation mail should arrive within a
+minute. If it does not, this step is not done, whatever the dashboard says.
+
+> Supabase sends a confirmation **link** by default. That is fine and is what
+> the sign-in page tells people to expect. Only switch the template to a
+> numeric code if you specifically want one.
 
 ## 6. Worker secrets
 
@@ -189,18 +233,21 @@ mark them verified in the operations console.
 
 In order, as a real carrier would:
 
-1. **Register** a carrier with a real USDOT. The masked census email should
-   appear. Verify with the emailed code.
-2. **Buy the starter pack** — 60 credits for $30. Use Stripe test card
+1. **Sign up** at `/app/login` → Create account → Carrier. Email and
+   password only; no USDOT is asked for here. Confirm the email, then sign
+   in. (If no mail arrives, step 5b is not done.)
+2. **Create the carrier profile** — this is where the USDOT goes in. The
+   masked census email should appear. Verify with the emailed code.
+3. **Buy the starter pack** — 60 credits for $30. Use Stripe test card
    `4242 4242 4242 4242`. Balance should go to 60.
-3. **Request a CDL** from a test driver account. The driver should get an
+4. **Request a CDL** from a test driver account. The driver should get an
    email (check the outbox: `select kind, status from notifications`).
-4. **Approve** it as the driver, with the consent box ticked.
-5. **Unlock** the contact. 60 credits spent, phone and email revealed.
-6. **Refund** in Stripe. The credits should come back off the balance —
+5. **Approve** it as the driver, with the consent box ticked.
+6. **Unlock** the contact. 60 credits spent, phone and email revealed.
+7. **Refund** in Stripe. The credits should come back off the balance —
    never below zero.
 
-If step 3 produces no email, the cron has not fired yet (up to 5 minutes),
+If step 4 produces no email, the cron has not fired yet (up to 5 minutes),
 or Resend's domain is not verified.
 
 ---
