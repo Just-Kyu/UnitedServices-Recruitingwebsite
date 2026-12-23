@@ -169,15 +169,31 @@
     var work = mode === 'in'
       ? sb.auth.signInWithPassword({ email: email, password: pass }).then(function (r) {
           if (r.error) throw r.error;
-          return ensureProfile(r.data.user.id, 'driver').then(land);
+          // Whatever they picked at sign-up, read back off the account. With
+          // email confirmation on there is no session at sign-up, so this
+          // first sign-in is where a carrier's profile row gets created --
+          // defaulting it to driver would quietly make every carrier a driver
+          // with no way back through the UI.
+          var meta = (r.data.user && r.data.user.user_metadata) || {};
+          return ensureProfile(r.data.user.id, meta.role === 'carrier' ? 'carrier' : 'driver')
+            .then(land);
         })
-      : sb.auth.signUp({ email: email, password: pass }).then(function (r) {
+      : sb.auth.signUp({
+          email: email, password: pass,
+          options: {
+            // Survives the confirmation round trip; the picker is gone by the
+            // time they come back.
+            data: { role: role() },
+            emailRedirectTo: location.origin + location.pathname
+          }
+        }).then(function (r) {
           if (r.error) throw r.error;
           // Email confirmation on: no session yet, so the profile row has to
           // wait until they come back and sign in.
           if (!r.data.session) {
             A.busy(elGo, false);
-            A.say('#a-msg', 'Check your email to confirm your address, then sign in.', 'ok');
+            A.say('#a-msg', 'Account created. Check your email to confirm the address, ' +
+                            'then sign in here.', 'ok');
             return null;
           }
           return ensureProfile(r.data.user.id, role()).then(land);
