@@ -47,21 +47,14 @@ on conflict (id) do update set role = 'admin';
 Nobody can self-assign `admin` — the `profiles_self_insert` policy only accepts
 `driver` or `carrier`, so this has to be done here.
 
-## 4. Load the FMCSA census
+## 4. FMCSA records
 
-Carrier verification emails a code to the address FMCSA has on file. That
-address is **not** on the SAFER web snapshot and **not** in the QCMobile API —
-it exists only in the bulk Motor Carrier Census file, and only for roughly 65%
-of carriers.
+Nothing to load. The Worker fetches a carrier's record from FMCSA's Company
+Census File when they enter their USDOT, and stores that one row in
+`fmcsa_census`. The email address is on file for roughly 65% of carriers, and
+it can be years old, so it is not always live. That is why step 5 exists.
 
-Download the census from <https://data.transportation.gov> (Motor Carrier
-Census Information) and load `USDOT`, `LEGAL_NAME`, `DBA_NAME`,
-`EMAIL_ADDRESS`, `PHONE`, `CITY`, `STATE`, `STATUS`, `MCS150_DATE` into
-`fmcsa_census`. Refresh monthly.
-
-Two quirks worth knowing: some rows have an email sitting in the `FAX` column,
-and `MCS150_DATE` can be years old, so the address on file is not always live.
-That is exactly why step 5 exists.
+See step 8 of `DEPLOY.md` for the optional app token.
 
 ## 5. The manual verification path
 
@@ -85,14 +78,8 @@ carrier whose number is already registered reaches you instead of dead-ending.
 `sweep_expired_locks()` releases drivers whose carrier went quiet for 48 hours.
 It must run on a timer — if it never runs, drivers stay locked forever.
 
-With `pg_cron` (Database → Extensions → enable `pg_cron`):
-
-```sql
-select cron.schedule('sweep-locks', '*/15 * * * *', 'select public.sweep_expired_locks();');
-```
-
-Or call it from a Cloudflare Pages Function on a cron trigger using the
-service-role key. It is deliberately not callable from the browser.
+The Worker's cron does this every five minutes, so there is nothing to
+schedule. The function is deliberately not callable from the browser.
 
 ## 7. Set the Worker secrets
 

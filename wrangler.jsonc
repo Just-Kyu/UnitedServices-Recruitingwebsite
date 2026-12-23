@@ -20,10 +20,13 @@
 
   "vars": {
     "SUPABASE_URL": "https://murjqizyaphgizgbkhlm.supabase.co",
+    // The public key, the same one every browser gets from js/config.js.
+    "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11cmpxaXp5YXBoZ2l6Z2JraGxtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMTAxNzgsImV4cCI6MjA5Nzg4NjE3OH0.a7E1T5xgTx5dPg3VqIMotdOPIdF4A-w1CxzkLM3y1Ow",
     "MAIL_FROM": "United Services <verify@us-unitedservices.com>",
     "SITE_URL": "https://us-unitedservices.com"
   },
 
-  // Drains the notification outbox. Free on Workers.
+  // Releases drivers whose 48-hour hold ran out, then drains the notification
+  // outbox. Free on Workers.
   "triggers": { "crons": ["*/5 * * * *"] }
 }

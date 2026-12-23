@@ -1126,7 +1126,8 @@
           return (Array.isArray(l) && l.length) ? l : (o[k] ? [o[k]] : []);
         };
         var loc = [o.location, many('route').join(' \u00b7 ')].filter(Boolean).map(esc).join(' \u00b7 ');
-        var chips = (o.tags && o.tags.length ? o.tags.slice() : many('equipment'));
+        var safe = window.usrSafeTags(o.tags);
+        var chips = safe.length ? safe : many('equipment');
         if (o.offer_type === 'owner_operator') chips.unshift('Owner operator');
         var tags = chips.slice(0, 3)
           .map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');

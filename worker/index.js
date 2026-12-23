@@ -8,8 +8,9 @@
  *   RESEND_API_KEY         Resend API key
  *   STRIPE_SECRET_KEY      sk_live_... / sk_test_...
  *   STRIPE_WEBHOOK_SECRET  whsec_...
+ *   FMCSA_APP_TOKEN        optional; raises the census API's rate limit
  * Plain vars (wrangler.jsonc):
- *   SUPABASE_URL, MAIL_FROM, SITE_URL
+ *   SUPABASE_URL, SUPABASE_ANON_KEY (public by design), MAIL_FROM, SITE_URL
  */
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -23,14 +24,24 @@ function need(env, keys) {
   return missing.length ? missing : null;
 }
 
+// Two headers, two jobs. `apikey` says which project is calling and must be a
+// project key; `Authorization` says who, and must be a JWT. So a signed-in
+// user's token never goes in `apikey`, and a new-style sb_secret_ key, which
+// is not a JWT, never goes in `Authorization`.
+function dbHeaders(env, token) {
+  const service = token === env.SUPABASE_SERVICE_KEY;
+  const h = {
+    'Content-Type': 'application/json',
+    apikey: service ? token : env.SUPABASE_ANON_KEY
+  };
+  if (!(service && token.startsWith('sb_'))) h.Authorization = `Bearer ${token}`;
+  return h;
+}
+
 async function pg(env, fn, args, token) {
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: token,
-      Authorization: `Bearer ${token}`
-    },
+    headers: dbHeaders(env, token),
     body: JSON.stringify(args || {})
   });
   const text = await res.text();
@@ -49,12 +60,98 @@ function bearer(request) {
   return (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
 }
 
+/* ─────────────────── POST /api/usdot ───────────────────
+ *
+ * Fetches one carrier's record from FMCSA's own Company Census File and keeps
+ * a copy, so nobody has to load all 4.4 million rows into the database. Runs
+ * when a carrier types a USDOT into their profile -- never at sign-up.
+ *
+ * It says only whether a record was found. The page then calls lookup_usdot,
+ * which masks the email address; nothing here returns it. */
+
+const CENSUS_URL = 'https://data.transportation.gov/resource/az4n-8mr2.json';
+const CENSUS_FIELDS = 'dot_number,legal_name,dba_name,email_address,phone,' +
+                      'phy_city,phy_state,status_code,mcs150_date';
+const CENSUS_FRESH_MS = 24 * 60 * 60 * 1000;
+const CENSUS_STATUS = { A: 'Active', I: 'Inactive', P: 'Pending' };
+
+function censusRow(r) {
+  const text = (v) => (String(v == null ? '' : v).trim() || null);
+  const email = (text(r.email_address) || '').toLowerCase();
+  const d = /^(\d{4})(\d{2})(\d{2})/.exec(text(r.mcs150_date) || '');
+  return {
+    usdot: Number(r.dot_number),
+    legal_name: text(r.legal_name),
+    dba_name: text(r.dba_name),
+    email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
+    phone: text(r.phone),
+    city: text(r.phy_city),
+    state: text(r.phy_state),
+    status: CENSUS_STATUS[text(r.status_code)] || text(r.status_code),
+    mcs150_date: d ? `${d[1]}-${d[2]}-${d[3]}` : null,
+    synced_at: new Date().toISOString()
+  };
+}
+
+async function usdot(request, env) {
+  if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+
+  const missing = need(env, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_KEY']);
+  if (missing) return json({ error: `USDOT lookup is not configured yet (missing ${missing.join(', ')}).` }, 503);
+
+  const userToken = bearer(request);
+  if (!userToken) return json({ error: 'Sign in first' }, 401);
+  let role;
+  try { role = one(await pg(env, 'my_role', {}, userToken)); }
+  catch (e) { return json({ error: e.message }, 401); }
+  if (role !== 'carrier') return json({ error: 'Carrier accounts only' }, 403);
+
+  let body = {};
+  try { body = await request.json(); } catch { /* empty */ }
+  const n = Number(body.usdot);
+  if (!Number.isInteger(n) || n <= 0 || n > 99999999) return json({ error: 'Enter a valid USDOT number' }, 400);
+
+  const table = `${env.SUPABASE_URL}/rest/v1/fmcsa_census`;
+  const headers = dbHeaders(env, env.SUPABASE_SERVICE_KEY);
+
+  const have = await fetch(`${table}?usdot=eq.${n}&select=synced_at`, { headers });
+  const kept = have.ok ? (await have.json())[0] : null;
+  if (kept && Date.now() - Date.parse(kept.synced_at) < CENSUS_FRESH_MS) return json({ found: true });
+
+  let rows;
+  try {
+    const res = await fetch(`${CENSUS_URL}?dot_number=${n}&$select=${CENSUS_FIELDS}&$limit=1`, {
+      headers: env.FMCSA_APP_TOKEN ? { 'X-App-Token': env.FMCSA_APP_TOKEN } : {},
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) throw new Error(`FMCSA answered ${res.status}`);
+    rows = await res.json();
+  } catch (e) {
+    console.log('census lookup failed', e.message);
+    // An older copy beats sending a real carrier away.
+    if (kept) return json({ found: true, stale: true });
+    return json({ error: 'FMCSA is not answering right now' }, 503);
+  }
+  if (!rows.length) return json({ found: false });
+
+  const saved = await fetch(`${table}?on_conflict=usdot`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(censusRow(rows[0]))
+  });
+  if (!saved.ok) {
+    console.log('census save failed', saved.status, (await saved.text()).slice(0, 200));
+    return json({ error: 'Could not save the FMCSA record' }, 502);
+  }
+  return json({ found: true });
+}
+
 /* ─────────────────── POST /api/send-verification ─────────────────── */
 
 async function sendVerification(request, env) {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
-  const missing = need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'RESEND_API_KEY', 'MAIL_FROM']);
+  const missing = need(env, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_KEY', 'RESEND_API_KEY', 'MAIL_FROM']);
   if (missing) return json({ error: `Server is missing ${missing.join(', ')}. Verification email is not configured yet.` }, 503);
 
   // The caller's own token, so the database decides whether they are a carrier
@@ -120,7 +217,7 @@ function form(obj) {
 async function checkout(request, env) {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
-  const missing = need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'STRIPE_SECRET_KEY']);
+  const missing = need(env, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_KEY', 'STRIPE_SECRET_KEY']);
   if (missing) return json({ error: `Payments are not configured yet (missing ${missing.join(', ')}).` }, 503);
 
   const userToken = bearer(request);
@@ -491,6 +588,7 @@ async function drainEndpoint(request, env) {
 /* ─────────────────── router ─────────────────── */
 
 const ROUTES = {
+  '/api/usdot': usdot,
   '/api/send-verification': sendVerification,
   '/api/checkout': checkout,
   '/api/stripe-webhook': stripeWebhook,
@@ -511,11 +609,18 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  // Cloudflare cron. Drains the outbox; see wrangler.jsonc for the schedule.
+  // Cloudflare cron; see wrangler.jsonc for the schedule. Releasing drivers
+  // whose 48 hours ran out does not depend on email being set up, so it runs
+  // first and on its own.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(drain(env, 50).then(function (r) {
-      console.log('notification drain', JSON.stringify(r));
-    }));
+    ctx.waitUntil((async function () {
+      if (!need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY'])) {
+        await pg(env, 'sweep_expired_locks', {}, env.SUPABASE_SERVICE_KEY)
+          .then((n) => console.log('released holds', n))
+          .catch((e) => console.log('release failed', e.message));
+      }
+      console.log('notification drain', JSON.stringify(await drain(env, 50)));
+    })());
   }
 };
 

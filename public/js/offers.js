@@ -99,14 +99,6 @@
     return 'Posted ' + Math.floor(days / 30) + ' mo ago';
   }
 
-  // Title VII and the ADEA do not permit a job ad to screen on sex or age.
-  var BAD_TAG = [/(^|[^a-z])(men|women|male|female)([^a-z]|$)/i,
-                 /age\s*[:：]?\s*[0-9]/i,
-                 /(^|[^a-z])(young|older)([^a-z]|$)/i];
-  function okTag(t) {
-    return !BAD_TAG.some(function (re) { return re.test(String(t)); });
-  }
-
   function escapeHtml(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -130,7 +122,7 @@
       // Offers saved before the database trigger existed can still hold a tag
       // that screens on sex or age. The admin flags them for removal; until
       // someone clears them, they are not rendered.
-      var chips = (o.tags && o.tags.length ? o.tags.filter(okTag) : []);
+      var chips = window.usrSafeTags(o.tags);
       if (o.offer_type) chips.unshift(isOO ? 'Owner operator' : 'Company driver');
       if (!chips.length) chips = eqList.slice();
       var tags = chips.map(function (t) { return '<span>' + escapeHtml(t) + '</span>'; }).join('');

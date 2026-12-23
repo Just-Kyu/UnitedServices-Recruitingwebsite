@@ -217,6 +217,9 @@ $$;
 -- Approving gives the credits back; rejecting does not. Either way the
 -- carrier keeps the contact details they already saw -- that cannot be
 -- un-shown, and pretending otherwise would be theatre.
+alter table public.contact_unlocks
+  add column if not exists refunded_at timestamptz;
+
 create or replace function public.admin_resolve_dispute(
   p_dispute uuid, p_approve boolean, p_note text
 ) returns table (refunded int, balance int)
@@ -229,13 +232,22 @@ begin
   if not public.is_admin() then raise exception 'admin only'; end if;
   if coalesce(btrim(p_note), '') = '' then raise exception 'a note is required'; end if;
 
-  select d.*, u.credits_spent, u.carrier_id into v_d
+  select d.*, u.credits_spent, u.carrier_id, u.refunded_at into v_d
     from public.disputes d join public.contact_unlocks u on u.id = d.unlock_id
-   where d.id = p_dispute and d.status = 'open';
+   where d.id = p_dispute and d.status = 'open'
+     for update;
   if not found then raise exception 'dispute not found or already decided'; end if;
+  if p_approve and v_d.refunded_at is not null then
+    raise exception 'this unlock was already refunded';
+  end if;
 
   if p_approve then
     v_give := v_d.credits_spent;
+    -- Marked on the unlock itself, because that is what the self-serve refund
+    -- checks. Without it the carrier could claim the same credits a second time.
+    update public.contact_unlocks
+       set refunded_at = now(), released_at = coalesce(released_at, now()), status = 'released'
+     where id = v_d.unlock_id;
     update public.carriers set credits = credits + v_give
      where id = v_d.carrier_id returning credits into v_bal;
     insert into public.credit_ledger
