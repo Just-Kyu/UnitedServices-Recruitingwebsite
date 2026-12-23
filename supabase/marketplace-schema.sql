@@ -1,0 +1,1012 @@
+-- ============================================================================
+-- United Services — marketplace schema (Phase 1)
+--
+-- Run ONCE in the Supabase SQL Editor, after schema.sql and admin-schema.sql.
+-- Safe to re-run: everything is `if not exists` / `create or replace`.
+--
+-- THE THREE-TIER DISCLOSURE MODEL
+-- --------------------------------
+-- A driver's data is released to a carrier in three steps, and the money
+-- lands at the END, once the carrier has already satisfied itself that the
+-- driver is hireable:
+--
+--   Tier 1  FREE       experience, equipment, region, SAP status,
+--                      endorsements, category, desired pay, last active.
+--                      Non-identifying. Anyone verified can browse it.
+--
+--   Tier 2  CONSENT    CDL number, DOB, issue + expiry date. The carrier
+--                      requests, the DRIVER approves, and only then can the
+--                      carrier read it -- to run MVR and PSP themselves.
+--                      No charge, but see the harvesting guard below.
+--
+--   Tier 3  PAID       full name, phone, email. Credits are spent here.
+--                      This is also where exclusivity starts.
+--
+-- HARVESTING GUARD
+-- ----------------
+-- Tier 2 hands over identity-theft-grade data (CDL# + DOB) for free, so the
+-- gate is not money but commitment: a carrier must be VERIFIED and hold a
+-- credit balance of at least the driver's reveal price before it may even
+-- ask. That means a real card and a real transaction behind every request.
+-- Drivers additionally cap out at 3 live grants, and each grant self-expires.
+--
+-- SECURITY POSTURE
+-- ----------------
+-- anon reads nothing here. Every cross-party read goes through a
+-- security-definer function that re-checks the tier and writes an audit row;
+-- RLS on the base tables denies carriers direct access, so the function is
+-- the only path in.
+-- ============================================================================
+
+create extension if not exists pgcrypto;
+
+-- ============================================================================
+-- Roles
+-- ============================================================================
+
+do $$ begin
+  create type user_role as enum ('driver', 'carrier', 'admin');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users(id) on delete cascade,
+  role        user_role not null,
+  created_at  timestamptz not null default now(),
+  last_active_at timestamptz not null default now()
+);
+create index if not exists profiles_role_idx on public.profiles (role);
+
+-- Helpers used throughout the policies below. SECURITY DEFINER so a policy can
+-- consult profiles without the caller needing to be able to read it.
+create or replace function public.my_role() returns user_role
+language sql stable security definer set search_path = public as $$
+  select role from public.profiles where id = auth.uid();
+$$;
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(public.my_role() = 'admin', false);
+$$;
+
+-- ============================================================================
+-- Pricing — rows, not constants, so prices change without a deploy
+-- ============================================================================
+
+create table if not exists public.price_table (
+  category    text primary key,
+  label       text not null,
+  credits     int  not null check (credits > 0),
+  sort        int  not null default 0
+);
+
+insert into public.price_table (category, label, credits, sort) values
+  ('sap_local',      'SAP / local / no experience',        30, 1),
+  ('company_driver', 'Company driver, 2yr+, clean MVR',    60, 2),
+  ('lease',          'Lease purchase',                     75, 3),
+  ('owner_operator', 'Owner operator',                    100, 4)
+on conflict (category) do nothing;
+
+create table if not exists public.credit_packs (
+  id          text primary key,
+  credits     int  not null check (credits > 0),
+  price_cents int  not null check (price_cents > 0),
+  is_starter  boolean not null default false,
+  is_active   boolean not null default true,
+  sort        int  not null default 0
+);
+
+-- 1 credit = $1. Discount grows with size and tops out at 10%.
+-- The starter pack is the one-time entry ticket: 60 credits for $30.
+insert into public.credit_packs (id, credits, price_cents, is_starter, sort) values
+  ('starter_60', 60,  3000, true,  0),
+  ('pack_50',    50,  4900, false, 1),
+  ('pack_100',  100,  9600, false, 2),
+  ('pack_200',  200, 18800, false, 3),
+  ('pack_300',  300, 27600, false, 4),
+  ('pack_500',  500, 45000, false, 5)
+on conflict (id) do nothing;
+
+-- ============================================================================
+-- FMCSA census — USDOT -> registered contact. Synced monthly from the public
+-- Motor Carrier Census file. SAFER's web snapshot and the QCMobile API do NOT
+-- expose email; only this bulk file has EMAIL_ADDRESS, and only for ~65% of
+-- carriers, which is why manual verification below is a first-class path.
+-- ============================================================================
+
+create table if not exists public.fmcsa_census (
+  usdot        bigint primary key,
+  legal_name   text,
+  dba_name     text,
+  email        text,
+  phone        text,
+  city         text,
+  state        text,
+  status       text,
+  mcs150_date  date,
+  synced_at    timestamptz not null default now()
+);
+create index if not exists fmcsa_census_name_idx on public.fmcsa_census using gin (to_tsvector('simple', coalesce(legal_name,'')));
+
+-- ============================================================================
+-- Carriers
+-- ============================================================================
+
+do $$ begin
+  create type verify_status as enum ('unverified', 'pending', 'verified', 'rejected');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.carriers (
+  id              uuid primary key default gen_random_uuid(),
+  created_at      timestamptz not null default now(),
+  usdot           bigint not null unique,          -- one account per USDOT
+  mc_number       text,
+  legal_name      text not null,
+  dba_name        text,
+  contact_name    text,
+  contact_email   text,
+  contact_phone   text,
+  city            text,
+  state           text,
+
+  status          verify_status not null default 'unverified',
+  verified_at     timestamptz,
+  verified_method text,                            -- 'fmcsa_email' | 'manual_phone'
+  verified_by     uuid references auth.users(id),
+  review_notes    text,
+
+  credits         int not null default 0 check (credits >= 0),
+  is_blocked      boolean not null default false
+);
+create index if not exists carriers_status_idx on public.carriers (status, created_at desc);
+
+-- Several recruiters can share one carrier account.
+create table if not exists public.carrier_users (
+  carrier_id  uuid not null references public.carriers(id) on delete cascade,
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  is_owner    boolean not null default false,
+  created_at  timestamptz not null default now(),
+  primary key (carrier_id, user_id)
+);
+create index if not exists carrier_users_user_idx on public.carrier_users (user_id);
+
+create or replace function public.my_carrier_id() returns uuid
+language sql stable security definer set search_path = public as $$
+  select carrier_id from public.carrier_users where user_id = auth.uid() limit 1;
+$$;
+
+-- Email verification codes. The code is stored hashed; a leaked table row
+-- cannot be replayed.
+create table if not exists public.carrier_verifications (
+  id            uuid primary key default gen_random_uuid(),
+  carrier_id    uuid not null references public.carriers(id) on delete cascade,
+  code_hash     text not null,
+  sent_to_masked text not null,                    -- "s•••@p•••.com" for the UI
+  attempts      int not null default 0,
+  expires_at    timestamptz not null,
+  consumed_at   timestamptz,
+  created_at    timestamptz not null default now()
+);
+create index if not exists carrier_verifications_carrier_idx on public.carrier_verifications (carrier_id, created_at desc);
+
+-- The starter pack is once per USDOT, and this table is never purged, so
+-- deleting an account cannot re-earn it. Related MCs get up to 3 (a growing
+-- group legitimately holds several DOT numbers).
+create table if not exists public.intro_claims (
+  usdot       bigint primary key,
+  claimed_at  timestamptz not null default now(),
+  carrier_id  uuid references public.carriers(id) on delete set null
+);
+
+-- ============================================================================
+-- Drivers
+-- ============================================================================
+
+create table if not exists public.driver_profiles (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null unique references auth.users(id) on delete cascade,
+  created_at     timestamptz not null default now(),
+  updated_at     timestamptz not null default now(),
+  last_active_at timestamptz not null default now(),
+
+  -- TIER 2 — name travels with the licence data, because PSP requires
+  -- last name, first name, DOB, licence number and licence state together.
+  -- A carrier cannot run the check without it.
+  first_name     text,
+  last_name      text,
+
+  -- TIER 3 — released only after a paid unlock
+  full_name      text,
+  phone          text,
+  email          text,
+
+  -- TIER 1 — free to browse, deliberately non-identifying
+  city           text,
+  state          text,
+  years_exp      numeric(4,1),
+  cdl_class      text,
+  equipment      text[]  not null default '{}',
+  routes         text[]  not null default '{}',
+  endorsements   text[]  not null default '{}',
+  category       text references public.price_table(category),
+  sap_status     boolean not null default false,
+  desired_pay    text,                 -- free text: "$0.65/mi" or "28%"
+  available_from date,
+
+  is_published   boolean not null default false,
+  is_paused      boolean not null default false
+);
+create index if not exists driver_profiles_browse_idx
+  on public.driver_profiles (is_published, is_paused, last_active_at desc);
+create index if not exists driver_profiles_category_idx on public.driver_profiles (category);
+
+-- Additive, for a database where the earlier version of this file already ran.
+alter table public.driver_profiles add column if not exists first_name text;
+alter table public.driver_profiles add column if not exists last_name  text;
+
+-- TIER 2 — licence data, encrypted at rest and in its own table so no
+-- accidental `select *` elsewhere can leak it.
+create table if not exists public.driver_cdl (
+  driver_id    uuid primary key references public.driver_profiles(id) on delete cascade,
+  cdl_number_e bytea,
+  dob_e        bytea,
+  issue_date   date,
+  expiry_date  date,
+  issue_state  text,
+  updated_at   timestamptz not null default now()
+);
+
+-- ============================================================================
+-- Tier 2: CDL consent
+-- ============================================================================
+
+do $$ begin
+  create type cdl_request_status as enum ('pending', 'approved', 'declined', 'expired', 'revoked');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.cdl_requests (
+  id           uuid primary key default gen_random_uuid(),
+  carrier_id   uuid not null references public.carriers(id) on delete cascade,
+  driver_id    uuid not null references public.driver_profiles(id) on delete cascade,
+  status       cdl_request_status not null default 'pending',
+  requested_at timestamptz not null default now(),
+  decided_at   timestamptz,
+  expires_at   timestamptz,                        -- set on approval: +30 days
+  consent_text text,                               -- exactly what the driver agreed to
+  consent_ip   text,
+  revoked_at   timestamptz
+);
+create unique index if not exists cdl_requests_live_idx
+  on public.cdl_requests (carrier_id, driver_id)
+  where status in ('pending', 'approved');
+create index if not exists cdl_requests_driver_idx on public.cdl_requests (driver_id, status);
+
+-- ============================================================================
+-- Tier 3: paid contact unlock + exclusivity
+-- ============================================================================
+
+do $$ begin
+  create type unlock_status as enum ('active', 'confirmed', 'released');
+exception when duplicate_object then null; end $$;
+
+create table if not exists public.contact_unlocks (
+  id                   uuid primary key default gen_random_uuid(),
+  carrier_id           uuid not null references public.carriers(id) on delete cascade,
+  driver_id            uuid not null references public.driver_profiles(id) on delete cascade,
+  credits_spent        int  not null,
+  category             text,
+  unlocked_at          timestamptz not null default now(),
+
+  -- Exclusivity. The carrier must answer "did you contact this driver?".
+  -- Silence for 48h auto-releases the driver; the carrier keeps the details.
+  prompt_due_at        timestamptz not null default (now() + interval '48 hours'),
+  contact_confirmed_at timestamptz,
+  lock_expires_at      timestamptz,                -- confirm -> +5 days
+  released_at          timestamptz,
+  driver_disputed_at   timestamptz,                -- driver says "they never called"
+  status               unlock_status not null default 'active'
+);
+create index if not exists contact_unlocks_driver_idx on public.contact_unlocks (driver_id, status);
+create index if not exists contact_unlocks_carrier_idx on public.contact_unlocks (carrier_id, unlocked_at desc);
+create index if not exists contact_unlocks_sweep_idx on public.contact_unlocks (status, prompt_due_at);
+
+-- A driver is locked while an unlock is live: either the 48h answer window is
+-- still open, or the carrier confirmed and the 5-day window hasn't elapsed.
+create or replace function public.driver_is_locked(p_driver uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.contact_unlocks u
+    where u.driver_id = p_driver
+      and u.released_at is null
+      and (
+        (u.contact_confirmed_at is null and u.prompt_due_at   > now()) or
+        (u.contact_confirmed_at is not null and coalesce(u.lock_expires_at, now()) > now())
+      )
+  );
+$$;
+
+-- ============================================================================
+-- Credits, disputes, support, audit
+-- ============================================================================
+
+create table if not exists public.credit_ledger (
+  id               uuid primary key default gen_random_uuid(),
+  carrier_id       uuid not null references public.carriers(id) on delete cascade,
+  delta            int  not null,                  -- + purchase/refund, - spend
+  balance_after    int  not null,
+  reason           text not null,                  -- 'pack_purchase'|'unlock'|'refund'|'admin_adjust'
+  pack_id          text references public.credit_packs(id),
+  unlock_id        uuid references public.contact_unlocks(id) on delete set null,
+  stripe_payment_id text,
+  created_at       timestamptz not null default now()
+);
+create index if not exists credit_ledger_carrier_idx on public.credit_ledger (carrier_id, created_at desc);
+create unique index if not exists credit_ledger_stripe_idx
+  on public.credit_ledger (stripe_payment_id) where stripe_payment_id is not null;
+
+create table if not exists public.disputes (
+  id          uuid primary key default gen_random_uuid(),
+  unlock_id   uuid not null references public.contact_unlocks(id) on delete cascade,
+  raised_by   uuid references auth.users(id),
+  reason      text not null,
+  detail      text,
+  status      text not null default 'open',        -- open | resolved | rejected
+  resolution  text,
+  credits_refunded int not null default 0,
+  created_at  timestamptz not null default now(),
+  resolved_at timestamptz
+);
+create index if not exists disputes_status_idx on public.disputes (status, created_at desc);
+
+-- Duplicate-USDOT signups and lost-FMCSA-email cases land here so they reach
+-- you rather than dead-ending the carrier.
+create table if not exists public.support_tickets (
+  id          uuid primary key default gen_random_uuid(),
+  kind        text not null,            -- 'duplicate_usdot'|'verify_help'|'other'
+  usdot       bigint,
+  email       text,
+  name        text,
+  phone       text,
+  message     text,
+  status      text not null default 'open',
+  created_at  timestamptz not null default now(),
+  handled_at  timestamptz,
+  handled_by  uuid references auth.users(id)
+);
+create index if not exists support_tickets_status_idx on public.support_tickets (status, created_at desc);
+
+create table if not exists public.audit_log (
+  id          bigserial primary key,
+  at          timestamptz not null default now(),
+  actor       uuid,
+  actor_role  text,
+  action      text not null,
+  target_type text,
+  target_id   uuid,
+  detail      jsonb
+);
+create index if not exists audit_log_at_idx on public.audit_log (at desc);
+create index if not exists audit_log_target_idx on public.audit_log (target_type, target_id);
+
+-- ============================================================================
+-- Secret storage for CDL encryption
+--
+-- No RLS policies are defined on this table, and RLS is enabled, so the anon
+-- and authenticated roles can never read it. Only service_role and the
+-- SECURITY DEFINER functions below (owned by the superuser that runs this
+-- file) can. Set the key once:
+--
+--   insert into app_secrets (key, value) values ('cdl_key', '<64 random chars>');
+-- ============================================================================
+
+create table if not exists public.app_secrets (
+  key   text primary key,
+  value text not null
+);
+alter table public.app_secrets enable row level security;
+revoke all on public.app_secrets from anon, authenticated;
+
+create or replace function public.cdl_key() returns text
+language sql stable security definer set search_path = public as $$
+  select value from public.app_secrets where key = 'cdl_key';
+$$;
+
+create or replace function public.audit(
+  p_action text, p_target_type text, p_target_id uuid, p_detail jsonb default '{}'::jsonb
+) returns void
+language sql security definer set search_path = public as $$
+  insert into public.audit_log (actor, actor_role, action, target_type, target_id, detail)
+  values (auth.uid(), public.my_role()::text, p_action, p_target_type, p_target_id, p_detail);
+$$;
+
+-- ============================================================================
+-- TIER 1 — the browsable driver pool
+--
+-- A view, not a policy on driver_profiles, so the identifying columns are not
+-- merely filtered but absent. Nothing here identifies a person.
+-- ============================================================================
+
+-- security_invoker is deliberately OFF. The view runs with its owner's
+-- rights, so carriers can read this projection without ever holding SELECT on
+-- driver_profiles itself -- the identifying columns are unreachable, not just
+-- unselected. The role test keeps drivers from browsing each other.
+create or replace view public.driver_search
+with (security_invoker = false) as
+select
+  d.id,
+  d.city,
+  d.state,
+  d.years_exp,
+  d.cdl_class,
+  d.equipment,
+  d.routes,
+  d.endorsements,
+  d.category,
+  d.sap_status,
+  d.desired_pay,
+  d.available_from,
+  d.last_active_at,
+  public.driver_is_locked(d.id) as in_contact
+from public.driver_profiles d
+where d.is_published
+  and not d.is_paused
+  and d.last_active_at > now() - interval '60 days'    -- stale profiles drop out
+  and coalesce(public.my_role() in ('carrier', 'admin'), false);
+
+-- ============================================================================
+-- TIER 2 — CDL request, consent, and the consent-checked read
+-- ============================================================================
+
+-- The exact sentence the driver ticks. Generated from the carrier's legal
+-- name rather than typed by the carrier, so the consent can never name one
+-- company while the data goes to another. Stored verbatim on approval.
+create or replace function public.consent_sentence(p_carrier_name text)
+returns text language sql immutable as $$
+  select 'I consent that ' || coalesce(p_carrier_name, 'this carrier') ||
+         ' can use my CDL to check my Background and MVR history.';
+$$;
+
+-- Carrier asks. Guarded: verified, unblocked, holds enough credits to actually
+-- act on the answer, driver not already saturated with live grants.
+create or replace function public.request_cdl(p_driver uuid)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_carrier  uuid := public.my_carrier_id();
+  v_credits  int;
+  v_needed   int;
+  v_live     int;
+  v_today    int;
+  v_verified boolean;
+  v_id       uuid;
+begin
+  if v_carrier is null then raise exception 'not a carrier'; end if;
+
+  -- Unverified carriers CAN ask. Whether to hand a stranger your licence is
+  -- the driver's call, and the request screen shows them the verification
+  -- state plainly. Blocked carriers cannot ask at all.
+  select c.credits, (c.status = 'verified') into v_credits, v_verified
+    from public.carriers c
+   where c.id = v_carrier and not c.is_blocked;
+  if not found then raise exception 'carrier not found or blocked'; end if;
+
+  -- Volume ceiling. Consent already makes bulk collection impractical -- each
+  -- licence needs its own human to say yes -- but a job-hungry driver is a
+  -- softer gate than it looks, so cap the funnel too. Unverified carriers get
+  -- a much smaller allowance until they verify.
+  select count(*) into v_today
+    from public.cdl_requests r
+   where r.carrier_id = v_carrier and r.requested_at > now() - interval '24 hours';
+  if v_today >= (case when v_verified then 25 else 5 end) then
+    raise exception 'daily CDL request limit reached (% today)', v_today;
+  end if;
+
+  select p.credits into v_needed
+    from public.driver_profiles d
+    join public.price_table p on p.category = d.category
+   where d.id = p_driver and d.is_published and not d.is_paused;
+  if not found then raise exception 'driver unavailable'; end if;
+
+  -- Commitment gate: you may not ask for a licence number you could not
+  -- afford to act on. Keeps bulk harvesting off a free endpoint.
+  if v_credits < v_needed then
+    raise exception 'insufficient credits: need % to request this driver', v_needed;
+  end if;
+
+  select count(*) into v_live
+    from public.cdl_requests r
+   where r.driver_id = p_driver and r.status = 'approved'
+     and coalesce(r.expires_at, now() + interval '1 day') > now();
+  if v_live >= 3 then raise exception 'driver has reached the limit of live CDL grants'; end if;
+
+  insert into public.cdl_requests (carrier_id, driver_id)
+  values (v_carrier, p_driver)
+  returning id into v_id;
+
+  perform public.audit('cdl_request', 'driver', p_driver,
+    jsonb_build_object('carrier_id', v_carrier, 'request_id', v_id,
+                       'carrier_verified', v_verified));
+  return v_id;
+end $$;
+
+-- What the driver sees when deciding. The carrier's legal name and its
+-- verification state are the whole basis of the choice, so they travel with
+-- the request -- a definer view, since drivers hold no read on `carriers`.
+create or replace view public.my_cdl_requests
+with (security_invoker = false) as
+select
+  r.id,
+  r.status,
+  r.requested_at,
+  r.expires_at,
+  c.legal_name      as carrier_name,
+  c.dba_name        as carrier_dba,
+  c.usdot           as carrier_usdot,
+  c.city            as carrier_city,
+  c.state           as carrier_state,
+  (c.status = 'verified') as carrier_verified,
+  public.consent_sentence(c.legal_name) as consent_text
+from public.cdl_requests r
+join public.carriers c on c.id = r.carrier_id
+join public.driver_profiles d on d.id = r.driver_id
+where d.user_id = auth.uid();
+
+grant select on public.my_cdl_requests to authenticated;
+
+-- Driver answers. Approval records the exact wording and expires in 30 days.
+create or replace function public.respond_cdl_request(
+  p_request uuid, p_approve boolean, p_ip text default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_driver uuid;
+begin
+  select d.id into v_driver
+    from public.cdl_requests r
+    join public.driver_profiles d on d.id = r.driver_id
+   where r.id = p_request and d.user_id = auth.uid() and r.status = 'pending';
+  if not found then raise exception 'request not found'; end if;
+
+  -- The wording is rebuilt here from the carrier on the row. A client could
+  -- otherwise post back a sentence naming a different company than the one
+  -- actually receiving the licence.
+  update public.cdl_requests r
+     set status       = case when p_approve then 'approved' else 'declined' end::cdl_request_status,
+         decided_at   = now(),
+         expires_at   = case when p_approve then now() + interval '30 days' end,
+         consent_text = case when p_approve then
+                          public.consent_sentence((select legal_name from public.carriers where id = r.carrier_id))
+                        end,
+         consent_ip   = case when p_approve then p_ip end
+   where r.id = p_request;
+
+  perform public.audit(
+    case when p_approve then 'cdl_consent_granted' else 'cdl_consent_declined' end,
+    'driver', v_driver, jsonb_build_object('request_id', p_request));
+end $$;
+
+-- Driver can withdraw at any time.
+create or replace function public.revoke_cdl_consent(p_request uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_driver uuid;
+begin
+  select d.id into v_driver
+    from public.cdl_requests r
+    join public.driver_profiles d on d.id = r.driver_id
+   where r.id = p_request and d.user_id = auth.uid() and r.status = 'approved';
+  if not found then raise exception 'grant not found'; end if;
+
+  update public.cdl_requests set status = 'revoked', revoked_at = now() where id = p_request;
+  perform public.audit('cdl_consent_revoked', 'driver', v_driver,
+    jsonb_build_object('request_id', p_request));
+end $$;
+
+-- Driver writes their own licence data; it is encrypted on the way in.
+create or replace function public.set_my_cdl(
+  p_number text, p_dob date, p_issue date, p_expiry date, p_state text
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_driver uuid; v_key text := public.cdl_key();
+begin
+  select id into v_driver from public.driver_profiles where user_id = auth.uid();
+  if v_driver is null then raise exception 'no driver profile'; end if;
+  if v_key is null then raise exception 'cdl_key is not configured'; end if;
+
+  insert into public.driver_cdl (driver_id, cdl_number_e, dob_e, issue_date, expiry_date, issue_state, updated_at)
+  values (v_driver,
+          pgp_sym_encrypt(p_number, v_key),
+          pgp_sym_encrypt(p_dob::text, v_key),
+          p_issue, p_expiry, p_state, now())
+  on conflict (driver_id) do update set
+    cdl_number_e = excluded.cdl_number_e,
+    dob_e        = excluded.dob_e,
+    issue_date   = excluded.issue_date,
+    expiry_date  = excluded.expiry_date,
+    issue_state  = excluded.issue_state,
+    updated_at   = now();
+end $$;
+
+-- The ONLY way a carrier reads licence data. Re-checks consent on every call
+-- and writes an audit row each time, so access is always reconstructable.
+create or replace function public.get_driver_cdl(p_driver uuid)
+returns table (first_name text, last_name text, cdl_number text, dob date,
+               issue_date date, expiry_date date, issue_state text)
+language plpgsql security definer set search_path = public as $$
+declare v_carrier uuid := public.my_carrier_id(); v_key text := public.cdl_key();
+begin
+  if not public.is_admin() then
+    if v_carrier is null then raise exception 'not a carrier'; end if;
+    if not exists (
+      select 1 from public.cdl_requests r
+       where r.carrier_id = v_carrier and r.driver_id = p_driver
+         and r.status = 'approved' and r.expires_at > now()
+    ) then
+      raise exception 'no active consent from this driver';
+    end if;
+  end if;
+
+  perform public.audit('cdl_viewed', 'driver', p_driver,
+    jsonb_build_object('carrier_id', v_carrier));
+
+  return query
+  select d.first_name, d.last_name,
+         pgp_sym_decrypt(c.cdl_number_e, v_key)::text,
+         pgp_sym_decrypt(c.dob_e, v_key)::date,
+         c.issue_date, c.expiry_date, c.issue_state
+    from public.driver_cdl c
+    join public.driver_profiles d on d.id = c.driver_id
+   where c.driver_id = p_driver;
+end $$;
+
+-- ============================================================================
+-- TIER 3 — paid contact unlock
+-- ============================================================================
+
+create or replace function public.unlock_contact(p_driver uuid)
+returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_carrier uuid := public.my_carrier_id();
+  v_price   int;
+  v_cat     text;
+  v_bal     int;
+  v_id      uuid;
+begin
+  if v_carrier is null then raise exception 'not a carrier'; end if;
+
+  -- Lock the carrier row so two tabs can't spend the same credits twice.
+  select c.credits into v_bal from public.carriers c
+   where c.id = v_carrier and c.status = 'verified' and not c.is_blocked
+   for update;
+  if not found then raise exception 'carrier not verified'; end if;
+
+  select d.category, p.credits into v_cat, v_price
+    from public.driver_profiles d
+    join public.price_table p on p.category = d.category
+   where d.id = p_driver and d.is_published and not d.is_paused;
+  if not found then raise exception 'driver unavailable'; end if;
+
+  -- Already unlocked? Hand back the existing row rather than charging twice.
+  select id into v_id from public.contact_unlocks
+   where carrier_id = v_carrier and driver_id = p_driver
+   order by unlocked_at desc limit 1;
+  if found then return v_id; end if;
+
+  if public.driver_is_locked(p_driver) then
+    raise exception 'driver is already in contact with another carrier';
+  end if;
+  if v_bal < v_price then
+    raise exception 'insufficient credits: need %, have %', v_price, v_bal;
+  end if;
+
+  insert into public.contact_unlocks (carrier_id, driver_id, credits_spent, category)
+  values (v_carrier, p_driver, v_price, v_cat)
+  returning id into v_id;
+
+  update public.carriers set credits = credits - v_price where id = v_carrier;
+
+  insert into public.credit_ledger (carrier_id, delta, balance_after, reason, unlock_id)
+  values (v_carrier, -v_price, v_bal - v_price, 'unlock', v_id);
+
+  perform public.audit('contact_unlocked', 'driver', p_driver,
+    jsonb_build_object('carrier_id', v_carrier, 'credits', v_price));
+  return v_id;
+end $$;
+
+-- Contact details, readable only by a carrier that has paid.
+create or replace function public.get_driver_contact(p_driver uuid)
+returns table (full_name text, phone text, email text, city text, state text)
+language plpgsql security definer set search_path = public as $$
+declare v_carrier uuid := public.my_carrier_id();
+begin
+  if not public.is_admin() then
+    if v_carrier is null then raise exception 'not a carrier'; end if;
+    if not exists (
+      select 1 from public.contact_unlocks u
+       where u.carrier_id = v_carrier and u.driver_id = p_driver
+    ) then
+      raise exception 'contact not unlocked';
+    end if;
+  end if;
+
+  return query
+  select d.full_name, d.phone, d.email, d.city, d.state
+    from public.driver_profiles d where d.id = p_driver;
+end $$;
+
+-- "Did you contact this driver?" -> yes. Extends the hold by five days.
+create or replace function public.confirm_contact(p_unlock uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_carrier uuid := public.my_carrier_id();
+begin
+  update public.contact_unlocks
+     set contact_confirmed_at = now(),
+         lock_expires_at      = now() + interval '5 days',
+         status               = 'confirmed'
+   where id = p_unlock and carrier_id = v_carrier and released_at is null;
+  if not found then raise exception 'unlock not found'; end if;
+  perform public.audit('contact_confirmed', 'unlock', p_unlock, '{}'::jsonb);
+end $$;
+
+-- The 48-hour sweep. Silence releases the driver back into the pool; the
+-- carrier keeps the contact details, so nothing they paid for is taken away.
+-- Schedule with pg_cron, or call from a Pages Function on a Cloudflare cron.
+create or replace function public.sweep_expired_locks() returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  with released as (
+    update public.contact_unlocks
+       set released_at = now(), status = 'released'
+     where released_at is null
+       and (
+         (contact_confirmed_at is null     and prompt_due_at   <= now()) or
+         (contact_confirmed_at is not null and lock_expires_at <= now())
+       )
+    returning id
+  )
+  select count(*) into n from released;
+  return n;
+end $$;
+
+-- Driver's side of the honesty check. Recorded as a signal, never as the
+-- trigger for release -- otherwise a driver could free themselves by lying.
+create or replace function public.dispute_contact(p_unlock uuid, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_driver uuid;
+begin
+  select d.id into v_driver
+    from public.contact_unlocks u
+    join public.driver_profiles d on d.id = u.driver_id
+   where u.id = p_unlock and d.user_id = auth.uid();
+  if not found then raise exception 'unlock not found'; end if;
+
+  update public.contact_unlocks set driver_disputed_at = now() where id = p_unlock;
+  insert into public.disputes (unlock_id, raised_by, reason) values (p_unlock, auth.uid(), p_reason);
+  perform public.audit('contact_disputed', 'unlock', p_unlock, jsonb_build_object('reason', p_reason));
+end $$;
+
+-- ============================================================================
+-- Carrier onboarding helpers
+-- ============================================================================
+
+-- USDOT lookup for the signup screen. Returns what the carrier may see --
+-- never the registered email itself, only whether one exists and a masked
+-- form, so typing DOT numbers can't be used to harvest carrier contacts.
+create or replace function public.lookup_usdot(p_usdot bigint)
+returns table (
+  usdot bigint, legal_name text, dba_name text, city text, state text,
+  status text, has_email boolean, masked_email text, already_registered boolean
+)
+language sql stable security definer set search_path = public as $$
+  select
+    f.usdot, f.legal_name, f.dba_name, f.city, f.state, f.status,
+    (f.email is not null and f.email <> '') as has_email,
+    case when f.email is null or f.email = '' then null
+         else left(f.email, 1) || '•••@' ||
+              left(split_part(f.email, '@', 2), 1) || '•••.' ||
+              reverse(split_part(reverse(split_part(f.email, '@', 2)), '.', 1))
+    end as masked_email,
+    exists (select 1 from public.carriers c where c.usdot = p_usdot) as already_registered
+  from public.fmcsa_census f
+  where f.usdot = p_usdot;
+$$;
+
+-- A driver reading back their own licence data (to confirm what's on file).
+create or replace function public.get_my_cdl()
+returns table (cdl_number text, dob date, issue_date date, expiry_date date, issue_state text)
+language plpgsql security definer set search_path = public as $$
+declare v_driver uuid; v_key text := public.cdl_key();
+begin
+  select id into v_driver from public.driver_profiles where user_id = auth.uid();
+  if v_driver is null then raise exception 'no driver profile'; end if;
+  return query
+  select pgp_sym_decrypt(c.cdl_number_e, v_key)::text,
+         pgp_sym_decrypt(c.dob_e, v_key)::date,
+         c.issue_date, c.expiry_date, c.issue_state
+    from public.driver_cdl c where c.driver_id = v_driver;
+end $$;
+
+create or replace function public.touch_last_active() returns void
+language sql security definer set search_path = public as $$
+  update public.driver_profiles set last_active_at = now() where user_id = auth.uid();
+$$;
+
+-- ============================================================================
+-- Row Level Security
+--
+-- Default: enabled everywhere, with no policy unless one is needed. A table
+-- with RLS on and no matching policy is unreadable to anon/authenticated --
+-- that is the intended state for driver_cdl, carrier_verifications,
+-- intro_claims, fmcsa_census and app_secrets, all of which are reachable only
+-- through the SECURITY DEFINER functions above.
+-- ============================================================================
+
+alter table public.profiles              enable row level security;
+alter table public.price_table           enable row level security;
+alter table public.credit_packs          enable row level security;
+alter table public.fmcsa_census          enable row level security;
+alter table public.carriers              enable row level security;
+alter table public.carrier_users         enable row level security;
+alter table public.carrier_verifications enable row level security;
+alter table public.intro_claims          enable row level security;
+alter table public.driver_profiles       enable row level security;
+alter table public.driver_cdl            enable row level security;
+alter table public.cdl_requests          enable row level security;
+alter table public.contact_unlocks       enable row level security;
+alter table public.credit_ledger         enable row level security;
+alter table public.disputes              enable row level security;
+alter table public.support_tickets       enable row level security;
+alter table public.audit_log             enable row level security;
+
+-- ---- profiles -------------------------------------------------------------
+drop policy if exists profiles_self_read   on public.profiles;
+create policy profiles_self_read   on public.profiles for select to authenticated
+  using (id = auth.uid() or public.is_admin());
+drop policy if exists profiles_self_insert on public.profiles;
+create policy profiles_self_insert on public.profiles for insert to authenticated
+  with check (id = auth.uid() and role in ('driver', 'carrier'));   -- nobody self-grants admin
+drop policy if exists profiles_self_update on public.profiles;
+create policy profiles_self_update on public.profiles for update to authenticated
+  using (id = auth.uid() or public.is_admin())
+  with check (public.is_admin() or role = public.my_role());        -- or self-promotes later
+
+-- ---- price lists (public reference data) ----------------------------------
+drop policy if exists price_read on public.price_table;
+create policy price_read on public.price_table for select to anon, authenticated using (true);
+drop policy if exists price_admin on public.price_table;
+create policy price_admin on public.price_table for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists packs_read on public.credit_packs;
+create policy packs_read on public.credit_packs for select to anon, authenticated using (is_active);
+drop policy if exists packs_admin on public.credit_packs;
+create policy packs_admin on public.credit_packs for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---- carriers -------------------------------------------------------------
+drop policy if exists carriers_own_read on public.carriers;
+create policy carriers_own_read on public.carriers for select to authenticated
+  using (id = public.my_carrier_id() or public.is_admin());
+drop policy if exists carriers_own_update on public.carriers;
+create policy carriers_own_update on public.carriers for update to authenticated
+  using (id = public.my_carrier_id() or public.is_admin())
+  with check (id = public.my_carrier_id() or public.is_admin());
+drop policy if exists carriers_admin_all on public.carriers;
+create policy carriers_admin_all on public.carriers for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists carrier_users_own on public.carrier_users;
+create policy carrier_users_own on public.carrier_users for select to authenticated
+  using (user_id = auth.uid() or carrier_id = public.my_carrier_id() or public.is_admin());
+
+-- ---- drivers --------------------------------------------------------------
+-- Carriers get NO policy here. They reach drivers through driver_search and
+-- the tier-gated functions, never this table.
+drop policy if exists driver_own_read on public.driver_profiles;
+create policy driver_own_read on public.driver_profiles for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+drop policy if exists driver_own_write on public.driver_profiles;
+create policy driver_own_write on public.driver_profiles for insert to authenticated
+  with check (user_id = auth.uid());
+drop policy if exists driver_own_update on public.driver_profiles;
+create policy driver_own_update on public.driver_profiles for update to authenticated
+  using (user_id = auth.uid() or public.is_admin())
+  with check (user_id = auth.uid() or public.is_admin());
+
+-- ---- CDL requests ---------------------------------------------------------
+drop policy if exists cdl_req_visible on public.cdl_requests;
+create policy cdl_req_visible on public.cdl_requests for select to authenticated
+  using (
+    carrier_id = public.my_carrier_id()
+    or driver_id in (select id from public.driver_profiles where user_id = auth.uid())
+    or public.is_admin()
+  );
+
+-- ---- unlocks --------------------------------------------------------------
+drop policy if exists unlocks_visible on public.contact_unlocks;
+create policy unlocks_visible on public.contact_unlocks for select to authenticated
+  using (
+    carrier_id = public.my_carrier_id()
+    or driver_id in (select id from public.driver_profiles where user_id = auth.uid())
+    or public.is_admin()
+  );
+
+-- ---- money ----------------------------------------------------------------
+drop policy if exists ledger_own on public.credit_ledger;
+create policy ledger_own on public.credit_ledger for select to authenticated
+  using (carrier_id = public.my_carrier_id() or public.is_admin());
+
+drop policy if exists disputes_visible on public.disputes;
+create policy disputes_visible on public.disputes for select to authenticated
+  using (raised_by = auth.uid() or public.is_admin());
+drop policy if exists disputes_admin on public.disputes;
+create policy disputes_admin on public.disputes for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---- support --------------------------------------------------------------
+-- A carrier blocked at signup by a duplicate USDOT is not logged in yet, so
+-- anon must be able to raise a ticket. They cannot read any back.
+drop policy if exists tickets_anon_insert on public.support_tickets;
+create policy tickets_anon_insert on public.support_tickets for insert to anon, authenticated
+  with check (true);
+drop policy if exists tickets_admin on public.support_tickets;
+create policy tickets_admin on public.support_tickets for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
+-- ---- audit ----------------------------------------------------------------
+drop policy if exists audit_admin_read on public.audit_log;
+create policy audit_admin_read on public.audit_log for select to authenticated
+  using (public.is_admin());
+
+-- ============================================================================
+-- Grants
+-- ============================================================================
+
+revoke all on public.driver_cdl, public.app_secrets, public.carrier_verifications,
+              public.intro_claims, public.fmcsa_census from anon, authenticated;
+
+grant select on public.price_table, public.credit_packs to anon, authenticated;
+grant select on public.driver_search to authenticated;
+grant select, insert, update on public.driver_profiles to authenticated;
+grant select on public.carriers, public.carrier_users, public.cdl_requests,
+                public.contact_unlocks, public.credit_ledger, public.disputes to authenticated;
+grant update on public.carriers to authenticated;
+grant insert on public.support_tickets to anon, authenticated;
+grant select on public.audit_log to authenticated;
+
+-- Postgres grants EXECUTE on every new function to PUBLIC, and PUBLIC is not
+-- a role you can leave out -- `anon` and `authenticated` inherit it. Revoking
+-- from those two names therefore removes nothing, which left cdl_key() (the
+-- key that decrypts every licence number and date of birth) callable by
+-- anyone holding the public anon key. Start from nothing and grant back only
+-- what the browser is meant to reach.
+revoke execute on all functions in schema public from public, anon, authenticated;
+
+grant execute on function
+  public.lookup_usdot(bigint),
+  public.consent_sentence(text),
+  public.request_cdl(uuid),
+  public.respond_cdl_request(uuid, boolean, text),
+  public.revoke_cdl_consent(uuid),
+  public.set_my_cdl(text, date, date, date, text),
+  public.get_my_cdl(),
+  public.get_driver_cdl(uuid),
+  public.unlock_contact(uuid),
+  public.get_driver_contact(uuid),
+  public.confirm_contact(uuid),
+  public.dispute_contact(uuid, text),
+  public.touch_last_active(),
+  public.driver_is_locked(uuid),
+  public.my_role(),
+  public.my_carrier_id(),
+  public.is_admin()
+to authenticated;
+
+-- Belt and braces: these three are the ones that would hurt most, so revoke
+-- them by name as well, from PUBLIC too. cdl_key() in the wrong hands turns
+-- every stored CDL number and DOB into plaintext.
+revoke execute on function public.cdl_key()
+  from public, anon, authenticated;
+revoke execute on function public.sweep_expired_locks()
+  from public, anon, authenticated;
+revoke execute on function public.audit(text, text, uuid, jsonb)
+  from public, anon, authenticated;

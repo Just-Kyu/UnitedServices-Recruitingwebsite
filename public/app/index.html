@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>United Services — portal</title>
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
+<link rel="stylesheet" href="../styles.css?v=15">
+<link rel="stylesheet" href="app.css?v=15">
+</head>
+<body class="app" data-band="ink">
+<div class="wrap" style="text-align:center;padding-top:22vh">
+  <span class="spin"></span>
+  <p class="hint" id="r-msg">Taking you to your portal…</p>
+  <noscript><p class="hint">This portal needs JavaScript. <a href="../index.html">Back to the site</a>.</p></noscript>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="../js/config.js?v=15"></script>
+<script src="js/app.js?v=15"></script>
+<script>
+(function () {
+  var A = window.USR;
+  A.sb.auth.getSession().then(function (r) {
+    var s = r.data && r.data.session;
+    if (!s) { location.replace('login.html'); return; }
+    return A.sb.from('profiles').select('role').eq('id', s.user.id).maybeSingle()
+      .then(function (p) {
+        location.replace(p.data ? A.home(p.data.role) : 'login.html?finish=1');
+      });
+  }).catch(function () {
+    A.one('#r-msg').textContent = 'Could not reach the server. Try again in a moment.';
+  });
+})();
+</script>
+</body>
+</html>

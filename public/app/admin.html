@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Operations — United Services</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=16">
+<link rel="stylesheet" href="../styles.css?v=16">
+<link rel="stylesheet" href="app.css?v=16">
+</head>
+<body class="app" data-band="ink">
+
+<header class="app-bar">
+  <a class="brand" href="../index.html">
+    <img src="../assets/logo-chrome.png" alt="">
+    <span>United Services</span>
+  </a>
+  <div class="spacer"></div>
+  <div class="who" id="app-bar-who"></div>
+</header>
+
+<main class="wrap" id="portal" hidden>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab is-on" data-panel="today">Today</button>
+    <button class="tab" data-panel="carriers">Carriers</button>
+    <button class="tab" data-panel="drivers">Drivers</button>
+    <button class="tab" data-panel="board">Compliance</button>
+    <button class="tab" data-panel="audit">Audit</button>
+  </nav>
+
+  <!-- ═══════════════════ TODAY ═══════════════════ -->
+  <!-- The portal opens on what is waiting, not on a form. Verification,
+       tickets and disputes are the three things that genuinely stall if
+       nobody looks at them. -->
+  <section class="panel is-on" id="panel-today">
+
+    <div class="stats" id="stats"></div>
+    <div id="flagged"></div>
+
+    <h2 class="qh">Waiting on verification <span class="qn" id="n-verify"></span></h2>
+    <p class="hint">Carriers whose FMCSA email never confirmed. Anyone marked
+       <b>asked for help</b> could not reach that mailbox — call the number SAFER
+       lists, satisfy yourself the company is real and registered here, then
+       record who you spoke to.</p>
+    <div id="verify-list"><div class="empty">Loading…</div></div>
+
+    <h2 class="qh">Support <span class="qn" id="n-tickets"></span></h2>
+    <p class="hint">A duplicate USDOT means someone tried to register a number
+       that already has an account. Contact them — the account may be a former
+       employee's, or they may need to be added to the existing one.</p>
+    <div id="ticket-list"><div class="empty">Loading…</div></div>
+
+    <h2 class="qh">Disputes <span class="qn" id="n-disputes"></span></h2>
+    <p class="hint">A carrier paid to reveal a driver's contact details and says
+       the driver never responded. Approving returns the credits. Either way the
+       carrier keeps the details — that cannot be un-shown.</p>
+    <div id="dispute-list"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- ═══════════════════ CARRIERS ═══════════════════ -->
+  <section class="panel" id="panel-carriers">
+    <form class="searchbar" id="f-carriers">
+      <input id="q-carriers" placeholder="USDOT, MC, company name or email" autocomplete="off">
+      <button class="b" type="submit">Search</button>
+    </form>
+    <div id="carrier-list"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- ═══════════════════ DRIVERS ═══════════════════ -->
+  <section class="panel" id="panel-drivers">
+    <form class="searchbar" id="f-drivers">
+      <input id="q-drivers" placeholder="City, state or driver id" autocomplete="off">
+      <button class="b" type="submit">Search</button>
+    </form>
+    <p class="hint">Names, phone numbers and email addresses are deliberately not
+       shown here. A driver's contact details are released by their own consent
+       and a carrier's payment, and an operator browsing them would undo that.</p>
+    <div id="driver-list"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- ═══════════════════ COMPLIANCE ═══════════════════ -->
+  <!-- Offers and inbound leads are managed at /admin, which is the screen
+       built for that. What lives here is the part that screen does not do:
+       finding rows that carry a tag a job ad may not lawfully use. -->
+  <section class="panel" id="panel-board">
+    <h2 class="qh">Offers that screen on sex or age <span class="qn" id="n-flagged"></span></h2>
+    <p class="hint">Title VII and the ADEA do not permit a job ad to screen on
+       sex or age. New tags like these are refused when saved, so anything here
+       predates that rule. Stripping a tag leaves the rest of the offer alone.</p>
+    <div id="offer-list"><div class="empty">Loading…</div></div>
+
+    <h2 class="qh">Everything else</h2>
+    <p class="hint">Adding and editing offers, driver cards and the inbound
+       Apply / Partner queue all live on the content admin.</p>
+    <div class="btn-row"><a class="b ghost" href="../admin.html">Open /admin</a></div>
+  </section>
+
+  <!-- ═══════════════════ AUDIT ═══════════════════ -->
+  <section class="panel" id="panel-audit">
+    <p class="hint">Every verification, refund, block and credit adjustment,
+       newest first.</p>
+    <div id="audit-list"><div class="empty">Loading…</div></div>
+  </section>
+
+</main>
+
+<div class="wrap" id="denied" hidden style="max-width:560px">
+  <div class="card">
+    <h1>Not an operator account</h1>
+    <p class="lede">This account is signed in but is not an admin. If it should be,
+       set its role in the database — the setup guide has the statement.</p>
+    <div class="btn-row"><button class="b ghost" id="denied-out">Sign out</button></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="../js/config.js?v=16"></script>
+<script src="js/app.js?v=16"></script>
+<script src="js/admin.js?v=16"></script>
+</body>
+</html>

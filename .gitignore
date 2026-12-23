@@ -15,3 +15,8 @@ npm-debug.log*
 /apply.css
 /assets/
 /js/
+
+# Verification screenshots written to the repo root by the headless browser
+# checks (supabase/tests, scratchpad/portalcheck.js). They are throwaway
+# evidence from a single run, not source, and they are large binaries.
+/*.png

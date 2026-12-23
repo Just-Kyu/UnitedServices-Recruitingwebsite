@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Carrier portal — United Services</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
+<link rel="stylesheet" href="../styles.css?v=15">
+<link rel="stylesheet" href="app.css?v=15">
+</head>
+<body class="app" data-band="ink">
+
+<header class="app-bar">
+  <a class="brand" href="../index.html">
+    <img src="../assets/logo-chrome.png" alt="">
+    <span>United Services</span>
+  </a>
+  <div class="spacer"></div>
+  <div class="who" id="app-bar-who"></div>
+</header>
+
+<!-- ───────────────── onboarding (no carrier account yet) ───────────────── -->
+<main class="wrap" id="onboard" hidden style="max-width:620px">
+  <h1>Register your company</h1>
+  <p class="lede">We identify carriers by USDOT number, then confirm you control the
+     contact address FMCSA holds for it. Anyone can read a DOT number off a trailer,
+     so typing one proves nothing on its own.</p>
+
+  <div class="card" style="margin-top:20px">
+    <form id="f-usdot">
+      <label class="field"><span>USDOT number</span>
+        <input id="o-usdot" inputmode="numeric" placeholder="3747575" autocomplete="off">
+      </label>
+      <div id="usdot-msg"></div>
+      <div class="btn-row">
+        <button class="b" id="o-look" type="submit">Look up</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="o-found"></div>
+</main>
+
+<!-- ───────────────── portal ───────────────── -->
+<div id="portal" hidden>
+  <nav class="tabs" role="tablist" aria-label="Carrier portal">
+    <button class="tab" role="tab" data-panel="find"     aria-selected="true">Find drivers</button>
+    <button class="tab" role="tab" data-panel="requests" aria-selected="false">My requests</button>
+    <button class="tab" role="tab" data-panel="contacts" aria-selected="false">Contacts</button>
+    <button class="tab" role="tab" data-panel="credits"  aria-selected="false">Credits</button>
+  </nav>
+
+  <main class="wrap">
+    <div id="verify-banner"></div>
+
+    <!-- FIND -->
+    <section class="panel" id="panel-find" role="tabpanel">
+      <div class="card">
+        <div class="card-h">
+          <div>
+            <h2>Who you're looking for</h2>
+            <p class="lede">Live counts. These are drivers active in the last 60 days and
+               not already in contact with another carrier.</p>
+          </div>
+        </div>
+        <div class="packs" id="supply"></div>
+      </div>
+
+      <div class="card">
+        <div class="row c3">
+          <label class="field"><span>Category</span>
+            <select id="f-category"><option value="">Any</option></select>
+          </label>
+          <label class="field"><span>State</span>
+            <input id="f-state" maxlength="2" placeholder="Any" style="text-transform:uppercase">
+          </label>
+          <label class="field"><span>Minimum experience</span>
+            <select id="f-exp">
+              <option value="">Any</option>
+              <option value="1">1+ years</option>
+              <option value="2">2+ years</option>
+              <option value="3">3+ years</option>
+              <option value="5">5+ years</option>
+            </select>
+          </label>
+        </div>
+        <div class="row c2">
+          <label class="field"><span>Equipment</span>
+            <select id="f-equipment"><option value="">Any</option></select>
+          </label>
+          <label class="field"><span>Route</span>
+            <select id="f-route"><option value="">Any</option></select>
+          </label>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="f-sap">
+          <span>SAP drivers only</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="f-free" checked>
+          <span>Hide drivers already in contact with another carrier</span>
+        </label>
+        <div class="btn-row">
+          <button class="b" id="f-search" type="button">Search</button>
+          <button class="b ghost" id="f-clear" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div id="results" style="margin-top:14px"></div>
+    </section>
+
+    <!-- REQUESTS -->
+    <section class="panel" id="panel-requests" role="tabpanel">
+      <div class="card-h" style="margin-bottom:14px">
+        <div>
+          <h2>CDL requests</h2>
+          <p class="lede">Free. Once a driver approves, you get what you need to run their
+             MVR and PSP yourself — and you pay only if you then want to call them.</p>
+        </div>
+      </div>
+      <div id="req-list"></div>
+    </section>
+
+    <!-- CONTACTS -->
+    <section class="panel" id="panel-contacts" role="tabpanel">
+      <div class="card-h" style="margin-bottom:14px">
+        <div>
+          <h2>Drivers you've unlocked</h2>
+          <p class="lede">Yours to keep. Call first — most drivers don't check this site daily.</p>
+        </div>
+      </div>
+      <div id="contact-list"></div>
+    </section>
+
+    <!-- CREDITS -->
+    <section class="panel" id="panel-credits" role="tabpanel">
+      <div class="card">
+        <div class="card-h">
+          <div>
+            <h2>Credit balance</h2>
+            <div class="bal" style="margin-top:8px">
+              <span class="n" id="bal-n">0</span>
+              <span class="u">credits · 1 credit = $1</span>
+            </div>
+          </div>
+        </div>
+        <div id="packs" class="packs"></div>
+        <div id="pack-msg"></div>
+        <p class="hint">Reveal prices: SAP, local and no-experience drivers 30 · company
+           drivers with 2+ years 60 · lease operators 75 · owner-operators 100. A recruiter
+           charges $300–$1,000 for the same hire, so the arithmetic only works for you if a
+           reasonable share of the drivers you call come good. Start small and see.</p>
+      </div>
+
+      <div class="card">
+        <h2>History</h2>
+        <div id="ledger" style="margin-top:12px"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="../js/config.js?v=15"></script>
+<script src="js/app.js?v=15"></script>
+<script src="js/carrier.js?v=15"></script>
+</body>
+</html>

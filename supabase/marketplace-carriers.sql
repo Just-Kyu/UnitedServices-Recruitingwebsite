@@ -1,0 +1,270 @@
+-- United Services — carrier registration and FMCSA verification
+--
+-- Run AFTER marketplace-schema.sql. Safe to re-run.
+--
+-- Verification proves one thing: that whoever registered a USDOT number
+-- controls the contact address FMCSA holds for it. Anyone can type a DOT
+-- number off the back of a trailer, so typing one proves nothing.
+--
+-- The one-time code never reaches the browser. `register_carrier` creates the
+-- account and says only whether an address exists and a masked form of it;
+-- `issue_verification_code` mints the code and is callable by service_role
+-- alone, so the only path from code to carrier is the email itself.
+
+-- ---------------------------------------------------------------------------
+-- One masking rule, used everywhere an address is shown before it is proved.
+-- Enough for the carrier to recognise their own mailbox; not enough for a
+-- stranger to reconstruct it.
+-- ---------------------------------------------------------------------------
+create or replace function public.mask_email(p_email text)
+returns text language sql immutable as $$
+  select case
+    when p_email is null or p_email = '' or position('@' in p_email) = 0 then null
+    else left(p_email, 1) || '***@' ||
+         left(split_part(p_email, '@', 2), 1) || '***.' ||
+         reverse(split_part(reverse(split_part(p_email, '@', 2)), '.', 1))
+  end;
+$$;
+
+-- granted with the rest at the foot of this file, after PUBLIC is stripped
+
+-- Re-point the USDOT lookup at the shared rule so the two cannot drift.
+create or replace function public.lookup_usdot(p_usdot bigint)
+returns table (
+  usdot bigint, legal_name text, dba_name text, city text, state text,
+  status text, has_email boolean, masked_email text, already_registered boolean
+)
+language sql stable security definer set search_path = public as $$
+  select
+    f.usdot, f.legal_name, f.dba_name, f.city, f.state, f.status,
+    (f.email is not null and f.email <> '') as has_email,
+    public.mask_email(f.email) as masked_email,
+    exists (select 1 from public.carriers c where c.usdot = p_usdot) as already_registered
+  from public.fmcsa_census f
+  where f.usdot = p_usdot;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Register. Creates the carrier, links the caller as owner, and files a
+-- support ticket when the USDOT is taken so the carrier reaches a person
+-- rather than a dead end.
+-- ---------------------------------------------------------------------------
+create or replace function public.register_carrier(p_usdot bigint)
+returns table (
+  carrier_id uuid, legal_name text, dba_name text, city text, state text,
+  has_email boolean, masked_email text, status text
+)
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid     uuid := auth.uid();
+  v_census  record;
+  v_id      uuid;
+  v_existing uuid;
+begin
+  if v_uid is null then raise exception 'sign in first'; end if;
+  if p_usdot is null or p_usdot <= 0 then raise exception 'enter a valid USDOT number'; end if;
+
+  -- Already attached to a carrier? Hand back that one instead of making a second.
+  select c.id into v_existing
+    from public.carrier_users cu join public.carriers c on c.id = cu.carrier_id
+   where cu.user_id = v_uid limit 1;
+  if v_existing is not null then
+    return query
+    select c.id, c.legal_name, c.dba_name, c.city, c.state,
+           false, ''::text, c.status::text
+      from public.carriers c where c.id = v_existing;
+    return;
+  end if;
+
+  -- Taken by someone else. The carrier cannot resolve this themselves -- a
+  -- second office may have registered, or the number may be mistyped -- so
+  -- file a ticket that reaches the operator.
+  --
+  -- This returns a 'duplicate' status rather than raising. A raise would roll
+  -- the function back, ticket included, so the carrier would be told to
+  -- contact support while no message was ever created. The caller reads the
+  -- status and shows that message itself.
+  select id into v_existing from public.carriers where usdot = p_usdot;
+  if v_existing is not null then
+    insert into public.support_tickets (kind, usdot, email, message)
+    values ('duplicate_usdot', p_usdot,
+            (select email from auth.users where id = v_uid),
+            'Signup blocked: USDOT ' || p_usdot || ' is already registered. ' ||
+            'Caller wants access or believes this is an error.');
+
+    perform public.audit('carrier_duplicate_blocked', 'carrier', v_existing,
+      jsonb_build_object('usdot', p_usdot));
+
+    return query
+    select null::uuid,
+           (select f.legal_name from public.fmcsa_census f where f.usdot = p_usdot),
+           null::text, null::text, null::text,
+           false, null::text, 'duplicate'::text;
+    return;
+  end if;
+
+  select * into v_census from public.fmcsa_census where usdot = p_usdot;
+
+  insert into public.carriers (usdot, legal_name, dba_name, city, state, contact_email, status)
+  values (p_usdot,
+          coalesce(v_census.legal_name, 'USDOT ' || p_usdot),
+          v_census.dba_name, v_census.city, v_census.state, v_census.email,
+          'unverified')
+  returning id into v_id;
+
+  insert into public.carrier_users (carrier_id, user_id, is_owner)
+  values (v_id, v_uid, true);
+
+  perform public.audit('carrier_registered', 'carrier', v_id,
+    jsonb_build_object('usdot', p_usdot, 'in_census', v_census.usdot is not null));
+
+  return query
+  select v_id,
+         coalesce(v_census.legal_name, 'USDOT ' || p_usdot),
+         v_census.dba_name, v_census.city, v_census.state,
+         v_census.email is not null,
+         public.mask_email(v_census.email),
+         'unverified'::text;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Mint a code. service_role only: it returns the plaintext, which is the whole
+-- point of the check, so it must never be reachable from a browser session.
+-- ---------------------------------------------------------------------------
+create or replace function public.issue_verification_code(p_carrier uuid)
+returns table (code text, send_to text, legal_name text)
+language plpgsql security definer set search_path = public as $$
+declare
+  v_email text;
+  v_name  text;
+  v_code  text;
+  v_recent int;
+begin
+  select c.contact_email, c.legal_name into v_email, v_name
+    from public.carriers c where c.id = p_carrier and c.status <> 'verified';
+  if not found then raise exception 'carrier not found, or already verified'; end if;
+  if v_email is null then
+    raise exception 'no FMCSA address on file for this carrier -- use the manual path';
+  end if;
+
+  -- Throttle: three codes an hour is plenty for a real signup and keeps the
+  -- carrier's inbox from being used to send mail at someone else.
+  select count(*) into v_recent from public.carrier_verifications
+   where carrier_id = p_carrier and created_at > now() - interval '1 hour';
+  if v_recent >= 3 then raise exception 'too many codes requested, try again later'; end if;
+
+  v_code := lpad((floor(random() * 1000000))::int::text, 6, '0');
+
+  insert into public.carrier_verifications (carrier_id, code_hash, sent_to_masked, expires_at)
+  values (p_carrier, encode(digest(v_code, 'sha256'), 'hex'),
+          public.mask_email(v_email), now() + interval '30 minutes');
+
+  return query select v_code, v_email, v_name;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Check a code. Five wrong guesses burns the code -- six digits is only a
+-- million, and an unthrottled guesser would walk it.
+-- ---------------------------------------------------------------------------
+create or replace function public.verify_carrier_code(p_code text)
+returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  v_carrier uuid := public.my_carrier_id();
+  v_row     record;
+begin
+  if v_carrier is null then raise exception 'not a carrier'; end if;
+
+  select * into v_row from public.carrier_verifications
+   where carrier_id = v_carrier and consumed_at is null and expires_at > now()
+   order by created_at desc limit 1;
+  if not found then raise exception 'that code has expired -- request a new one'; end if;
+
+  if v_row.attempts >= 5 then
+    update public.carrier_verifications set consumed_at = now() where id = v_row.id;
+    raise exception 'too many wrong attempts -- request a new code';
+  end if;
+
+  if v_row.code_hash <> encode(digest(coalesce(p_code, ''), 'sha256'), 'hex') then
+    update public.carrier_verifications set attempts = attempts + 1 where id = v_row.id;
+    raise exception 'that code is not right (% of 5 attempts used)', v_row.attempts + 1;
+  end if;
+
+  update public.carrier_verifications set consumed_at = now() where id = v_row.id;
+  update public.carriers
+     set status = 'verified', verified_at = now(), verified_method = 'fmcsa_email'
+   where id = v_carrier;
+
+  perform public.audit('carrier_verified', 'carrier', v_carrier,
+    jsonb_build_object('method', 'fmcsa_email'));
+  return true;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- The manual path. Roughly a third of carriers have no address in the census,
+-- and some who do have lost the mailbox -- owner changed, domain gone. They
+-- file here, the operator calls the number on SAFER and marks them verified by
+-- hand. Without this, a third of the market cannot join.
+-- ---------------------------------------------------------------------------
+create or replace function public.request_verify_help(
+  p_name text, p_phone text, p_message text
+) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_carrier uuid := public.my_carrier_id();
+  v_usdot   bigint;
+begin
+  if v_carrier is null then raise exception 'not a carrier'; end if;
+  select usdot into v_usdot from public.carriers where id = v_carrier;
+
+  insert into public.support_tickets (kind, usdot, email, name, phone, message)
+  values ('verify_help', v_usdot,
+          (select email from auth.users where id = auth.uid()),
+          p_name, p_phone,
+          coalesce(p_message, 'Cannot receive the FMCSA code. Requesting phone verification.'));
+
+  perform public.audit('verify_help_requested', 'carrier', v_carrier, null);
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Live SAP count. Drivers in that category are in real demand, and a carrier
+-- picking categories should see the supply rather than a claim about it.
+-- ---------------------------------------------------------------------------
+create or replace function public.category_supply()
+returns table (category text, label text, credits int, available bigint)
+language sql stable security definer set search_path = public as $$
+  select p.category, p.label, p.credits,
+         (select count(*) from public.driver_profiles d
+           where d.category = p.category
+             and d.is_published and not d.is_paused
+             and d.last_active_at > now() - interval '60 days'
+             and not public.driver_is_locked(d.id))
+    from public.price_table p
+   order by p.sort;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Same reason as in marketplace-schema.sql: strip PUBLIC first, because these
+-- functions are created after that file's blanket revoke ran.
+revoke execute on function
+  public.register_carrier(bigint),
+  public.issue_verification_code(uuid),
+  public.verify_carrier_code(text),
+  public.request_verify_help(text, text, text),
+  public.category_supply(),
+  public.mask_email(text),
+  public.lookup_usdot(bigint)
+from public, anon, authenticated;
+
+grant execute on function
+  public.register_carrier(bigint),
+  public.verify_carrier_code(text),
+  public.request_verify_help(text, text, text),
+  public.category_supply(),
+  public.mask_email(text),
+  public.lookup_usdot(bigint)
+to authenticated;
+
+-- Mints plaintext codes: server only, PUBLIC included.
+revoke execute on function public.issue_verification_code(uuid)
+  from public, anon, authenticated;
