@@ -220,7 +220,10 @@
     var btn = A.one('#v-check');
     A.busy(btn, true);
     A.rpc('verify_carrier_code', { p_code: A.one('#v-code').value.trim() })
-      .then(function () { return reload(); })
+      .then(function (ok) {
+        if (ok === false) throw new Error('That code is not right. After 5 wrong tries you will need a new one.');
+        return reload();
+      })
       .catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
   }
 

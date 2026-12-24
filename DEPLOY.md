@@ -39,7 +39,7 @@ into Cloudflare as a secret in step 6.
    rebuilt; no rows are deleted. Confirm.
 
 It either finishes completely or changes nothing, and it is safe to run again.
-It is the thirteen separate files joined in order by `build-setup.sh`.
+It is the eleven separate files joined in order by `build-setup.sh`.
 
 **Check:** the result underneath shows:
 

@@ -449,14 +449,18 @@ from public, anon;
 -- Supabase grants anon and authenticated every privilege on every new table
 -- AND VIEW. Row-level security covers tables, but the views here run as their
 -- owner and skip it, and Postgres lets you write through a simple view. So
--- anyone could delete leads through published_drivers, and any carrier could
--- rewrite every driver through driver_search. Take it all away, then give back
--- what the pages use. This file runs last so nothing can add to it afterwards.
+-- any carrier could rewrite every driver through driver_search. Take it all
+-- away, then give back what the pages use. This file runs last so nothing can add to it afterwards.
+-- These two published every application, SAP answers and notes included, to
+-- anyone with the public key. No page reads them.
+drop view if exists public.published_offers;
+drop view if exists public.published_drivers;
+
 do $$
 declare t text;
 begin
   foreach t in array array[
-    'driver_leads','company_leads','offers','drivers','published_offers','published_drivers',
+    'driver_leads','company_leads','offers','drivers',
     'profiles','price_table','credit_packs','fmcsa_census','carriers','carrier_users',
     'carrier_verifications','driver_profiles','driver_cdl','cdl_requests','contact_unlocks',
     'credit_ledger','disputes','support_tickets','intro_claims','app_secrets','app_settings',
@@ -469,8 +473,7 @@ begin
   end loop;
 end $$;
 
-grant select on public.offers, public.drivers, public.published_offers, public.published_drivers,
-                public.price_table, public.credit_packs to anon;
+grant select on public.offers, public.drivers, public.price_table, public.credit_packs to anon;
 
 -- The public forms. Someone already signed in may use them too.
 grant insert on public.driver_leads, public.company_leads to anon, authenticated;

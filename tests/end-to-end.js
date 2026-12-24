@@ -198,7 +198,7 @@ async function mailRun() {
   await step('cannot buy credits or unlock before verifying', async () => { await tab(car, 'credits'); await car.click('[data-pack="starter_60"]'); await sees(car, '#pack-msg', /verify your company/); });
   await step('verification code goes to the FMCSA address; wrong refused, right accepted', async () => {
     await car.click('#v-send'); await sees(car, '#v-msg', /code sent to o/); const m = lastMail('owner@acme.com'); need(m, 'no email to the FMCSA address');
-    await car.fill('#v-code', '000000'); await car.click('#v-check'); await sees(car, '#v-msg', /./); await car.fill('#v-code', /\d{6}/.exec(m.subject)[0]); await car.click('#v-check');
+    await car.fill('#v-code', '000000'); await car.click('#v-check'); await sees(car, '#v-msg', /code is not right/); const [g] = await S.sql(`select attempts from carrier_verifications order by created_at desc limit 1`); need(g.attempts === 1, 'wrong guess not counted'); await car.fill('#v-code', /\d{6}/.exec(m.subject)[0]); await car.click('#v-check');
     await car.waitForFunction(() => !document.querySelector('#verify-banner').innerText);
   });
   await step('same USDOT again opens a support ticket instead of a second account', async () => { const p = await person(); await signUp(p, 'copy@acme.com', 'carrier'); await register(p, '1111'); await sees(p, '#o-found', /already registered/); await p.context().close(); });
@@ -302,9 +302,8 @@ async function mailRun() {
   });
   await step('nobody can write through a view, or to a row that is not theirs', async () => {
     const [before] = await S.sql(`select (select count(*) from driver_leads) l, (select count(*) from driver_profiles) d, (select string_agg(city, ',' order by id) from driver_profiles) c`);
-    await S.sql(`update driver_leads set is_published = true`);
     for (const p of [guest, car]) await p.evaluate(async () => { const sb = window.usrSupabase, no = '00000000-0000-0000-0000-000000000000';
-      for (const v of ['driver_search', 'published_drivers', 'published_offers', 'driver_profiles', 'driver_leads', 'offers', 'contact_unlocks', 'credit_ledger']) { await sb.from(v).update({ city: 'X', location: 'X', status: 'X' }).neq('id', no); await sb.from(v).update({ city: 'X' }).neq('id', no); await sb.from(v).delete().neq('id', no); } });
+      for (const v of ['driver_search', 'my_cdl_requests', 'driver_profiles', 'driver_leads', 'offers', 'contact_unlocks', 'credit_ledger']) { await sb.from(v).update({ city: 'X', location: 'X', status: 'X' }).neq('id', no); await sb.from(v).update({ city: 'X' }).neq('id', no); await sb.from(v).delete().neq('id', no); } });
     const [after] = await S.sql(`select (select count(*) from driver_leads) l, (select count(*) from driver_profiles) d, (select string_agg(city, ',' order by id) from driver_profiles) c`);
     need(JSON.stringify(before) === JSON.stringify(after), JSON.stringify([before, after]));
   });

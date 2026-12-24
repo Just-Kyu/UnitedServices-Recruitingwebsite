@@ -177,17 +177,18 @@ begin
 
   select * into v_row from public.carrier_verifications
    where carrier_id = v_carrier and consumed_at is null and expires_at > now()
-   order by created_at desc limit 1;
+   order by created_at desc limit 1 for update;
   if not found then raise exception 'that code has expired -- request a new one'; end if;
 
   if v_row.attempts >= 5 then
-    update public.carrier_verifications set consumed_at = now() where id = v_row.id;
     raise exception 'too many wrong attempts -- request a new code';
   end if;
 
+  -- Return false, do not raise: an exception undoes this update, so the count
+  -- never moved and a code could be guessed at without limit.
   if v_row.code_hash <> encode(digest(coalesce(p_code, ''), 'sha256'), 'hex') then
     update public.carrier_verifications set attempts = attempts + 1 where id = v_row.id;
-    raise exception 'that code is not right (% of 5 attempts used)', v_row.attempts + 1;
+    return false;
   end if;
 
   update public.carrier_verifications set consumed_at = now() where id = v_row.id;

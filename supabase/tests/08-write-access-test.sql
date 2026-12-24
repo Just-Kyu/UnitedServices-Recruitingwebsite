@@ -26,7 +26,7 @@ do $$ declare extra text; begin
   select string_agg(c.relname, ', ') into extra from pg_class c
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r','v','m','p')
      and has_table_privilege('anon', c.oid, 'SELECT')
-     and c.relname <> all (array['offers','drivers','published_offers','published_drivers','price_table','credit_packs']);
+     and c.relname <> all (array['offers','drivers','price_table','credit_packs']);
   if extra is not null then raise exception 'SECURITY FAIL: anon can read %', extra; end if;
   raise notice 'PASS: only the public lists';
 end $$;

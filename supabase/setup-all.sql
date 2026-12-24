@@ -74,80 +74,6 @@ create policy "anon_insert_company_leads"
   with check (true);
 
 
--- ===== published-views.sql =====
-
-alter table public.company_leads add column if not exists is_published boolean not null default true;
-alter table public.driver_leads  add column if not exists is_published boolean not null default true;
-
-create index if not exists company_leads_published_idx on public.company_leads (is_published, created_at desc);
-create index if not exists driver_leads_published_idx  on public.driver_leads  (is_published, created_at desc);
-
-drop view if exists public.published_offers;
-create view public.published_offers
-with (security_invoker = false)
-as
-select
-  id,
-  created_at,
-  company,
-  equipment,
-  hire_count,
-  notes
-from public.company_leads
-where is_published = true;
-
-drop view if exists public.published_drivers;
-create view public.published_drivers
-with (security_invoker = false)
-as
-select
-  id,
-  created_at,
-  cdl_class,
-  years,
-  equipment,
-  route,
-  sap_status,
-  location,
-  notes
-from public.driver_leads
-where is_published = true;
-
-grant select on public.published_offers  to anon, authenticated;
-grant select on public.published_drivers to anon, authenticated;
-
-revoke select, update, delete on public.driver_leads  from anon;
-revoke select, update, delete on public.company_leads from anon;
-
--- ===== security-fix.sql =====
-
-drop policy if exists "anon_select_published_company_leads" on public.company_leads;
-drop policy if exists "anon_select_published_driver_leads"  on public.driver_leads;
-
-drop view if exists public.published_offers;
-create view public.published_offers
-with (security_invoker = false)
-as
-select id, created_at, company, equipment, hire_count, notes
-from public.company_leads
-where is_published = true;
-
-drop view if exists public.published_drivers;
-create view public.published_drivers
-with (security_invoker = false)
-as
-select id, created_at, cdl_class, years, equipment, route,
-       sap_status, location, notes
-from public.driver_leads
-where is_published = true;
-
-grant select on public.published_offers  to anon, authenticated;
-grant select on public.published_drivers to anon, authenticated;
-
-revoke select, update, delete on public.driver_leads  from anon;
-revoke select, update, delete on public.company_leads from anon;
-
-
 -- ===== admin-schema.sql =====
 
 create table if not exists public.offers (
@@ -1217,17 +1143,16 @@ begin
 
   select * into v_row from public.carrier_verifications
    where carrier_id = v_carrier and consumed_at is null and expires_at > now()
-   order by created_at desc limit 1;
+   order by created_at desc limit 1 for update;
   if not found then raise exception 'that code has expired -- request a new one'; end if;
 
   if v_row.attempts >= 5 then
-    update public.carrier_verifications set consumed_at = now() where id = v_row.id;
     raise exception 'too many wrong attempts -- request a new code';
   end if;
 
   if v_row.code_hash <> encode(digest(coalesce(p_code, ''), 'sha256'), 'hex') then
     update public.carrier_verifications set attempts = attempts + 1 where id = v_row.id;
-    raise exception 'that code is not right (% of 5 attempts used)', v_row.attempts + 1;
+    return false;
   end if;
 
   update public.carrier_verifications set consumed_at = now() where id = v_row.id;
@@ -2341,11 +2266,14 @@ revoke execute on function
   public.admin_audit(int), public.reject_discriminatory_tags()
 from public, anon;
 
+drop view if exists public.published_offers;
+drop view if exists public.published_drivers;
+
 do $$
 declare t text;
 begin
   foreach t in array array[
-    'driver_leads','company_leads','offers','drivers','published_offers','published_drivers',
+    'driver_leads','company_leads','offers','drivers',
     'profiles','price_table','credit_packs','fmcsa_census','carriers','carrier_users',
     'carrier_verifications','driver_profiles','driver_cdl','cdl_requests','contact_unlocks',
     'credit_ledger','disputes','support_tickets','intro_claims','app_secrets','app_settings',
@@ -2358,8 +2286,7 @@ begin
   end loop;
 end $$;
 
-grant select on public.offers, public.drivers, public.published_offers, public.published_drivers,
-                public.price_table, public.credit_packs to anon;
+grant select on public.offers, public.drivers, public.price_table, public.credit_packs to anon;
 
 grant insert on public.driver_leads, public.company_leads to anon, authenticated;
 drop policy if exists member_insert_driver_leads on public.driver_leads;
