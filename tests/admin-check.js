@@ -45,7 +45,7 @@ function stub(role, data) {
 
 const ADMIN_DATA = {
   tables: {
-    profiles: [{ id: ADMIN_UID, role: 'admin', display_name: 'Operations' }],
+    profiles: [{ id: ADMIN_UID, role: 'admin' }],
     offers: [
       { id: 'aaaaaaaa-0000-0000-0000-000000000001', company: 'Premier Trucking Group',
         location: 'Columbus, OH', route: 'OTR', equipment: 'Dry Van', pay: '$0.62/mi',
@@ -272,7 +272,7 @@ const ADMIN_DATA = {
 
   // A signed-in driver must be refused, not shown an empty operator console.
   const AS_DRIVER = JSON.parse(JSON.stringify(ADMIN_DATA));
-  AS_DRIVER.tables.profiles = [{ id: ADMIN_UID, role: 'driver', display_name: 'Not An Admin' }];
+  AS_DRIVER.tables.profiles = [{ id: ADMIN_UID, role: 'driver' }];
   await screen('non-admin is refused', 'admin', AS_DRIVER, async (page) => {
     const r = [];
     await page.goto(`${BASE}/app/admin.html`, { waitUntil: 'networkidle' });

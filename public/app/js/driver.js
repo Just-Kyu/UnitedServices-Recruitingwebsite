@@ -16,6 +16,7 @@
 
   var me = null;      // driver_profiles row
   var prices = [];
+  var hasCdl = false;  // a yes to a carrier is worth nothing without one
 
   /* ── chips ──────────────────────────────────────────────────── */
 
@@ -213,6 +214,7 @@
     return A.rpc('get_my_cdl').then(function (rows) {
       var c = rows && rows[0];
       if (!c) return;
+      hasCdl = !!c.cdl_number;
       A.one('#c-number').value      = c.cdl_number || '';
       A.one('#c-dob').value         = c.dob || '';
       A.one('#c-issued').value      = c.issue_date || '';
@@ -240,7 +242,9 @@
       p_state:  A.one('#c-issue-state').value.trim().toUpperCase() || null
     }).then(function () {
       A.busy(btn, false);
+      hasCdl = true;
       A.say('#cdl-msg', 'Saved and encrypted. Still invisible to every carrier until you approve one.', 'ok');
+      return requests();
     }).catch(function (err) {
       A.busy(btn, false);
       var m = A.clean(err);
@@ -273,7 +277,7 @@
         A.all('[data-consent]').forEach(function (c) {
           c.addEventListener('change', function () {
             var btn = A.one('[data-approve="' + c.dataset.consent + '"]');
-            if (btn) btn.disabled = !c.checked;
+            if (btn) btn.disabled = !c.checked || !hasCdl;
           });
         });
       });
@@ -301,6 +305,12 @@
         'They gave a USDOT number but have not proved they control the address FMCSA has on file. ' +
         'They may well be real — but you are deciding whether to hand your licence details to a ' +
         'company we cannot vouch for. Look them up on SAFER before you answer.</div>';
+
+      if (!hasCdl) {
+        warn += '<div class="note warn"><b>Add your licence first.</b> There is nothing to share ' +
+          'yet, so approving would leave this carrier unable to check you. Fill in the ' +
+          '<b>My CDL</b> tab, then come back here.</div>';
+      }
 
       return '<div class="card">' + head + warn +
         '<label class="check"><input type="checkbox" data-consent="' + A.esc(r.id) + '">' +
@@ -381,7 +391,7 @@
         }).join('');
 
       paint();
-      return Promise.all([loadCdl(), requests()]);
+      return loadCdl().then(requests);
     }).then(function () {
       // Carriers only see drivers active in the last 60 days, so opening the
       // portal counts as being active.
@@ -389,5 +399,9 @@
     }).catch(function (err) {
       A.say('#profile-msg', A.clean(err), 'bad');
     });
+  }).catch(function (err) {
+    // guard() itself failed. Say so rather than leaving a blank page.
+    A.tabs();
+    A.say('#profile-msg', A.clean(err), 'bad');
   });
 })();

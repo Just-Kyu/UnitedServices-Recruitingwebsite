@@ -26,49 +26,36 @@ into Cloudflare as a secret in step 6.
 
 ---
 
-## 1. The database
+## 1. The database — before email
 
-Supabase → SQL Editor. Run these **in this order**, one at a time. Each is
-safe to re-run, and the whole sequence has been tested end to end on a clean
-database and then again over itself.
+> **Do this before step 5.** Until this file has run, any signed-in account can
+> read every driver application you have received. Nobody outside can confirm an
+> account while email is off, which is what is protecting them today.
 
-| # | File | What it adds |
-|---|---|---|
-| 1 | `supabase/schema.sql` | the public Apply / Partner forms |
-| 2 | `supabase/published-views.sql` | the public board views |
-| 3 | `supabase/security-fix.sql` | supersedes part of the above; closes anon reads |
-| 4 | `supabase/admin-schema.sql` | offers and driver cards |
-| 5 | `supabase/offer-details.sql` | richer offer fields |
-| 6 | `supabase/leads-extras.sql` | extra lead columns |
-| 7 | `supabase/marketplace-schema.sql` | the three-tier model, 16 tables, RLS |
-| 8 | `supabase/marketplace-carriers.sql` | USDOT lookup, registration, verification |
-| 9 | `supabase/marketplace-billing.sql` | credit packs, the starter pack, refunds |
-| 10 | `supabase/marketplace-notifications.sql` | the email outbox |
-| 11 | `supabase/marketplace-refunds.sql` | the no-contact refund |
-| 12 | `supabase/marketplace-schedule.sql` | the two timed jobs: 48-hour release, queued email |
-| 13 | `supabase/admin-rebuild.sql` | **last** — tightens the admin policies |
+1. Open `supabase/setup-all.sql` on GitHub and copy all of it (the copy button
+   at the top right of the file).
+2. Supabase → **SQL Editor** → **New query** → paste → **Run**.
+3. Supabase warns about destructive operations. That is the access rules being
+   rebuilt; no rows are deleted. Confirm.
 
-**File 13 prints a warning** that no admin exists. That is expected; step 2
-below fixes it. It needs `is_admin()` from file 7, which is why it is last.
+It either finishes completely or changes nothing, and it is safe to run again.
+It is the thirteen separate files joined in order by `build-setup.sh`.
 
-**Check it worked.** This should return `4`:
+**Check:** the result underneath shows:
 
-```sql
-select count(*) from pg_policies
- where tablename in ('driver_leads','company_leads');
-```
-
-Two of those four must have `is_admin()` as their condition. If they say
-`true` instead, file 13 did not run.
+| check | result |
+|---|---|
+| Operator accounts | the email you use for `/admin` |
+| Timed jobs (should be 2) | 2 |
+| Credit packs (should be 6) | 6 |
+| CRON_SECRET for Cloudflare | copy this for step 6 |
+| CDL key | copy this somewhere safe — see step 3 |
 
 ---
 
-## 2. Give yourself the operator role
+## 2. If "Operator accounts" says NONE
 
-Until now, offers and leads were writable by any signed-in Supabase user.
-File 13 changed that to "only an account whose profile says admin". Your
-existing admin login has no profile row, so **`/admin` will not work until
-you run this**:
+Your `/admin` login uses a different email. Put it in and run:
 
 ```sql
 insert into public.profiles (id, role)
@@ -76,31 +63,16 @@ select id, 'admin' from auth.users where email = 'you@example.com'
 on conflict (id) do update set role = 'admin';
 ```
 
-**Check:** sign in at `/admin` and at `/app/admin.html`. Both should load.
-If the operations console shows "not an operator account", the profile row
-is missing or the email did not match.
-
-See `supabase/ADMIN-SETUP.md` for moving off the old
-`admin@unitedservices.app` account, which is on a domain nobody here owns.
+**Check:** `/admin` and `/app/admin` both open. See `supabase/ADMIN-SETUP.md`
+for moving off `admin@unitedservices.app`, a domain nobody here owns.
 
 ---
 
-## 3. The CDL encryption key
+## 3. Keep a copy of the CDL key
 
-CDL numbers and dates of birth are encrypted at rest. The key is **not** in
-this repository and must never be committed.
-
-```sql
-insert into public.app_secrets (key, value)
-values ('cdl_key', '<a long random string you generate>')
-on conflict (key) do nothing;
-```
-
-> **Keep a copy somewhere safe.** If this key is lost, every stored CDL
-> becomes unreadable permanently. There is no recovery path — that is the
-> point of encrypting them.
-
-**Check:** `select count(*) from app_secrets where key = 'cdl_key';` → `1`.
+Licence numbers and dates of birth are encrypted with the key from step 1. It
+was made inside your database and is not in this repository. **If it is lost,
+every stored CDL is unreadable for good.** Keep a copy in a password manager.
 
 ---
 
@@ -123,61 +95,67 @@ Use **test mode** first. Everything below works identically with test keys.
 
 ---
 
-## 5. Resend, and Supabase SMTP
+## 5. Email
 
-Two separate things send email, and **both** need setting up. Missing the
-second one is silent and fatal.
+Two things send email, and both need Resend.
 
-### 5a. Resend — for the site's own mail
+### 5a. Resend
 
-This covers carrier verification codes, CDL request alerts and the
-exclusivity prompts.
+1. Create an account at resend.com and add the domain `us-unitedservices.com`.
+2. Add the DNS records it shows you in Cloudflare → your domain → DNS. They are
+   new records. **Leave the existing GoDaddy ones alone** — those run your
+   mailbox.
+3. Wait until Resend shows the domain as **Verified**.
+4. Create an API key. You need it twice: below, and in step 6.
 
-1. Create an account, add the domain `us-unitedservices.com`.
-2. Add the DKIM and SPF records Resend gives you to Cloudflare DNS.
-3. Wait for Resend to show the domain **verified** — until it does, mail is
-   silently dropped or lands in spam.
-4. Create an API key (used in step 6).
+### 5b. Sign-up and password codes (Supabase sends these)
 
-Free tier is 3,000 a month / 100 a day, which is ample at this volume.
+Without this, Supabase only emails members of your own Supabase team, two an
+hour. Everyone else signs up and never gets a code.
 
-### 5b. Supabase custom SMTP — for sign-up confirmation
-
-**Sign-up confirmation email is sent by Supabase, not by the site.** On a
-project with no custom SMTP configured, Supabase:
-
-> "will refuse to deliver messages to addresses that are not part of the
-> project's team"
-
-and caps sending at **2 messages per hour** on every plan. Supabase says the
-built-in sender "is not meant for production use".
-
-So until this is configured, **nobody outside your own team can complete
-sign-up.** They get an account they can never confirm, and therefore never
-sign in to. No error is shown — the email simply never arrives.
-
-**Supabase → Authentication → Emails → SMTP Settings → enable custom SMTP**,
-pointed at the Resend account from 5a:
+**Supabase → Authentication → Emails → SMTP Settings** → turn on custom SMTP:
 
 | Field | Value |
 |---|---|
+| Sender email | `verify@us-unitedservices.com` |
+| Sender name | `United Services` |
 | Host | `smtp.resend.com` |
 | Port | `465` |
 | Username | `resend` |
 | Password | your Resend API key |
-| Sender email | `verify@us-unitedservices.com` |
-| Sender name | `United Services` |
 
-Enabling custom SMTP raises the limit to 30/hour; raise it further under
-**Rate Limits** if sign-ups need it.
+Then **Authentication → Emails → Templates**. The standard emails contain a link
+and no code, and the sign-in page asks for a code. Replace the body of two:
 
-**Check:** sign up with an address that is *not* a Supabase team member and
-that you can actually read. The confirmation mail should arrive within a
-minute. If it does not, this step is not done, whatever the dashboard says.
+*Confirm sign up* — subject `Your United Services code`:
 
-> Supabase sends a confirmation **link** by default. That is fine and is what
-> the sign-in page tells people to expect. Only switch the template to a
-> numeric code if you specifically want one.
+```html
+<p>Your code is:</p>
+<p style="font-size:28px;letter-spacing:4px"><b>{{ .Token }}</b></p>
+<p>Enter it on the sign-up page to finish creating your account.</p>
+<p>If you did not sign up at us-unitedservices.com, ignore this email.</p>
+```
+
+*Reset password* — subject `Reset your United Services password`:
+
+```html
+<p>Your code is:</p>
+<p style="font-size:28px;letter-spacing:4px"><b>{{ .Token }}</b></p>
+<p>Enter it with your new password.</p>
+<p>If you did not ask for this, ignore this email. Your password has not changed.</p>
+```
+
+Last, **Authentication → URL Configuration**: Site URL
+`https://us-unitedservices.com`, and add
+`https://us-unitedservices.com/app/login` under Redirect URLs.
+
+**Check:** sign up at `/app/login` with an address that is not on your Supabase
+team. The code should arrive within a minute.
+
+The limit starts at 30 emails an hour; raise it under **Rate Limits** when you
+need to.
+
+---
 
 ## 6. Secrets, in Cloudflare
 
@@ -194,9 +172,7 @@ encrypted / secret type:
 | `RESEND_API_KEY` | step 5a |
 | `STRIPE_SECRET_KEY` | step 4 |
 | `STRIPE_WEBHOOK_SECRET` | step 4 (`whsec_…`) |
-| `CRON_SECRET` | Supabase → SQL Editor: `select value from public.app_secrets where key = 'cron_secret';` |
-
-`CRON_SECRET` was made for you by file 12. Copy it exactly.
+| `CRON_SECRET` | the result of step 1 |
 
 Nothing else needs setting. The public settings are already in
 `functions/api/[[path]].js`; if you ever change the Supabase anon key, change
@@ -259,8 +235,8 @@ appear, with the email masked.
 In order, as a real carrier would:
 
 1. **Sign up** at `/app/login` → Create account → Carrier. Email and
-   password only; no USDOT is asked for here. Confirm the email, then sign
-   in. (If no mail arrives, step 5b is not done.)
+   password only; no USDOT is asked for here. Finish
+   with the emailed code. (No email? Step 5b is not done.)
 2. **Create the carrier profile** — this is where the USDOT goes in. The
    masked census email should appear. Verify with the emailed code.
 3. **Buy the starter pack** — 60 credits for $30. Use Stripe test card

@@ -124,7 +124,10 @@
           'first, they can add you directly.</div></div>';
         return;
       }
-      return reload().then(function () { A.one('#o-found').innerHTML = ''; });
+      return reload().then(function () {
+        A.one('#o-found').innerHTML = '';
+        return fill();
+      });
     }).catch(function (err) {
       A.busy(btn, false);
       A.say('#usdot-msg', A.clean(err), 'bad');
@@ -683,6 +686,9 @@
       return r.json().then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok || !res.j.url) throw new Error(res.j.error || 'Could not start checkout');
+      // Stripe usually tells our server before it sends the customer back, so on
+      // return the balance has often already moved. Remember where it started.
+      try { sessionStorage.setItem('usr-before', String(carrier.credits)); } catch (e) { /* private mode */ }
       location.href = res.j.url;      // off to Stripe
     }).catch(function (err) {
       A.busy(btn, false);
@@ -704,6 +710,11 @@
     }
 
     var before = carrier ? carrier.credits : 0;
+    try {
+      var kept = sessionStorage.getItem('usr-before');
+      sessionStorage.removeItem('usr-before');
+      if (kept !== null) before = Number(kept);
+    } catch (e) { /* private mode: fall back to the balance we loaded with */ }
     A.say('#pack-msg', 'Payment received. Adding your credits…', 'ok');
 
     var tries = 0;
@@ -725,6 +736,12 @@
   }
 
   /* ════════════════════ boot ════════════════════ */
+
+  // Everything behind the tabs. Also needed right after registering, or a new
+  // carrier sees an empty portal until they reload the page.
+  function fill() {
+    return Promise.all([supply().then(search), requests(), contacts()]);
+  }
 
   function reload() {
     return sb.from('carriers').select('*').limit(1).then(function (r) {
@@ -765,7 +782,7 @@
     return reload().then(function () {
       if (!carrier) return null;
       settled();
-      return Promise.all([supply().then(search), requests(), contacts()]);
+      return fill();
     });
   }).catch(function (err) {
     A.say('#usdot-msg', A.clean(err), 'bad');

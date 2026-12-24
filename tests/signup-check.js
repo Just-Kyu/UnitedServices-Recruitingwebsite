@@ -107,9 +107,9 @@ function stub({ confirmEmail, metaRole, existingProfile }) {
     r.push({ ok: !!args && args.options && args.options.data
                  && args.options.data.role === 'carrier',
              msg: 'the carrier choice is stored on the account, not just the page' });
-    const msg = await page.locator('#a-msg').innerText();
-    r.push({ ok: /confirm/i.test(msg) && /sign in/i.test(msg),
-             msg: `and they are told what happens next ("${msg.slice(0, 48)}…")` });
+    const msg = await page.locator('#f-code').innerText();
+    r.push({ ok: /check your email/i.test(msg) && /new@carrier\.com/.test(msg),
+             msg: 'and they are asked for the code sent to that address' });
     const ins = await page.evaluate(() => window.__read('inserted'));
     r.push({ ok: ins.length === 0,
              msg: 'no profile row yet — there is no session to write one with' });

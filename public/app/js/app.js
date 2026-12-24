@@ -9,7 +9,10 @@
   'use strict';
 
   var C = window.USR_CONFIG || {};
-  var sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, {
+  // config.js has already made one. Two clients share one stored session and
+  // both renew it; the second renewal uses a spent token, and the person is
+  // signed out for no reason they can see.
+  var sb = window.usrSupabase || window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
   });
 
@@ -117,7 +120,7 @@
           return null;
         }
         A.user = s.user;
-        return sb.from('profiles').select('id, role, display_name').eq('id', s.user.id).maybeSingle();
+        return sb.from('profiles').select('id, role').eq('id', s.user.id).maybeSingle();
       }).then(function (r) {
         if (!r) return null;
         if (r.error) throw r.error;
@@ -144,7 +147,7 @@
     bar: function (label) {
       var host = A.one('#app-bar-who');
       if (!host) return;
-      var name = (A.profile && A.profile.display_name) || (A.user && A.user.email) || '';
+      var name = (A.user && A.user.email) || '';
       host.innerHTML =
         (label ? '<span class="tag">' + A.esc(label) + '</span>' : '') +
         '<b>' + A.esc(name) + '</b>' +

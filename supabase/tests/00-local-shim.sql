@@ -2,7 +2,8 @@
 create schema if not exists auth;
 create table if not exists auth.users (
   id uuid primary key default gen_random_uuid(),
-  email text
+  email text,
+  email_confirmed_at timestamptz default now()
 );
 -- auth.uid() reads the JWT claim; locally we fake it with a GUC.
 create or replace function auth.uid() returns uuid
@@ -28,3 +29,10 @@ alter default privileges in schema public
 -- "revoke ... from public" on its own removes nothing on the live project.
 alter default privileges in schema public
   grant execute on functions to anon, authenticated, service_role;
+
+-- Supabase ships pgcrypto already installed, in "extensions" rather than
+-- "public". A function pinned to search_path = public cannot see it there, so
+-- encrypting a licence would work here and fail live. Put it where they do.
+create schema if not exists extensions;
+grant usage on schema extensions to anon, authenticated, service_role;
+create extension if not exists pgcrypto with schema extensions;

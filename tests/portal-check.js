@@ -43,7 +43,7 @@ function stub(role, data) {
 
 const DRIVER_DATA = {
   tables: {
-    profiles: [{ id: DRIVER_UID, role: 'driver', display_name: 'John Driver' }],
+    profiles: [{ id: DRIVER_UID, role: 'driver' }],
     driver_profiles: [{
       id: 'dddd', user_id: DRIVER_UID, first_name: 'John', last_name: 'Driver',
       full_name: 'John Driver', phone: '+1-555-0100', email: 'john@example.com',
@@ -81,7 +81,7 @@ const DRIVER_DATA = {
 
 const CARRIER_DATA = {
   tables: {
-    profiles: [{ id: CARRIER_UID, role: 'carrier', display_name: 'Carrier A' }],
+    profiles: [{ id: CARRIER_UID, role: 'carrier' }],
     carriers: [{ id: 'cccc', usdot: 111111, legal_name: 'CARRIER A LLC', dba_name: null,
                  city: 'Columbus', state: 'OH', status: 'verified', credits: 140, is_blocked: false }],
     driver_search: [

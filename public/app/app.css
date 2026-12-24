@@ -95,6 +95,9 @@ body.app .card:hover { transform: none; border-color: var(--line); }
 .hint { color: var(--fg-faint); font-size: 12.5px; line-height: 1.5; margin: 8px 0 0; }
 
 /* ─────────────────────────── forms ─────────────────────────── */
+/* Without this, any class that sets display beats the hidden attribute. */
+[hidden] { display: none !important; }
+
 .field { display: block; margin-top: 16px; }
 .field > span { display: block; font-size: 12.5px; font-weight: 600; color: var(--fg-dim); margin-bottom: 7px; letter-spacing: 0.02em; }
 .field input, .field select, .field textarea {

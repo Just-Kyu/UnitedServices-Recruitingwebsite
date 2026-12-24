@@ -353,7 +353,21 @@
       return;
     }
     sb.from('company_leads').insert(row).then(function (res) {
-      if (res.error) console.warn('company_leads insert failed:', res.error.message);
+      // Saying "sent" when it was not would lose the request without a trace.
+      if (res.error) {
+        console.warn('company_leads insert failed:', res.error.message);
+        if (btn) btn.disabled = false;
+        var bad = document.getElementById('p-error');
+        if (!bad) {
+          bad = document.createElement('p');
+          bad.id = 'p-error';
+          bad.setAttribute('role', 'alert');
+          bad.style.color = '#EF4444';
+          form.appendChild(bad);
+        }
+        bad.textContent = 'We could not send your request. Nothing reached us, so please try again in a minute.';
+        return;
+      }
       if (window.usrTrack) window.usrTrack('generate_lead', { form: 'carrier_request' });
       showOk();
     });
