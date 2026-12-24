@@ -2,31 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "unitedservices-recruitingwebsite",
   "compatibility_date": "2025-09-23",
-
-  // The Worker fronts the static site. It handles the few things a browser
-  // must not do -- minting carrier verification codes, Stripe checkout and
-  // its webhook, and draining the notification outbox -- and passes
-  // everything else straight to the assets below.
-  "main": "./worker/index.js",
-
   "assets": {
     "directory": "./public",
-    // Bound so the Worker can serve the site for any path it does not handle.
-    "binding": "ASSETS",
     // Multi-page static site, not an SPA: unknown paths must return a real 404
     // so search engines don't index every typo'd URL as a copy of the homepage.
     "not_found_handling": "404-page"
-  },
-
-  "vars": {
-    "SUPABASE_URL": "https://murjqizyaphgizgbkhlm.supabase.co",
-    // The public key, the same one every browser gets from js/config.js.
-    "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11cmpxaXp5YXBoZ2l6Z2JraGxtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzMTAxNzgsImV4cCI6MjA5Nzg4NjE3OH0.a7E1T5xgTx5dPg3VqIMotdOPIdF4A-w1CxzkLM3y1Ow",
-    "MAIL_FROM": "United Services <verify@us-unitedservices.com>",
-    "SITE_URL": "https://us-unitedservices.com"
-  },
-
-  // Releases drivers whose 48-hour hold ran out, then drains the notification
-  // outbox. Free on Workers.
-  "triggers": { "crons": ["*/5 * * * *"] }
+  }
 }

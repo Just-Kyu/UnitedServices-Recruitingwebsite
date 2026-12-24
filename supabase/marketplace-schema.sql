@@ -748,7 +748,7 @@ end $$;
 
 -- The 48-hour sweep. Silence releases the driver back into the pool; the
 -- carrier keeps the contact details, so nothing they paid for is taken away.
--- Schedule with pg_cron, or call from a Pages Function on a Cloudflare cron.
+-- marketplace-schedule.sql runs this every five minutes.
 create or replace function public.sweep_expired_locks() returns int
 language plpgsql security definer set search_path = public as $$
 declare n int;

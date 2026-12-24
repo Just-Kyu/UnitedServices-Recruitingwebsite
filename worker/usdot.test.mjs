@@ -1,7 +1,8 @@
-/* The Worker's own HTTP calls, against a fake network: which key goes in which
- * header, the live FMCSA lookup, and the 48-hour release. Earlier tests stubbed
+/* The API's own HTTP calls, against a fake network: which key goes in which
+ * header, the live FMCSA lookup, and the entry point Cloudflare Pages runs. Earlier tests stubbed
  * all of this away, which is how a wrong apikey header went unnoticed. */
-import worker from './index.js';
+import { api } from './index.js';
+import { onRequest } from '../functions/api/[[path]].js';
 
 let failed = 0, passed = 0;
 const check = (msg, ok) => { ok ? passed++ : failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); };
@@ -27,7 +28,7 @@ function net({ role = 'carrier', kept = [], fmcsa = [FMCSA_ROW], fmcsaStatus = 2
   return calls;
 }
 const ask = async (body, { token = 'user.jwt.tok', env = BASE } = {}) => {
-  const res = await worker.fetch(new Request('https://site.test/api/usdot', {
+  const res = await api(new Request('https://site.test/api/usdot', {
     method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {}, body: JSON.stringify(body)
   }), env);
   return { status: res.status, body: await res.json() };
@@ -76,10 +77,26 @@ for (const bad of ['1 or 1=1', -4, 0, 1.5, null, 1e12]) {
   check(`bad USDOT ${JSON.stringify(bad)} is refused`, r.status === 400 && !to(calls, 'data.transportation.gov'));
 }
 
-const tick = async (env) => { let p; await worker.scheduled({}, env, { waitUntil: (x) => { p = x; } }); await p; };
-calls = net(); await tick(BASE);
-check('the timer releases expired holds even with no email set up', !!to(calls, '/rpc/sweep_expired_locks'));
-check('and does not try to send mail', !to(calls, '/rpc/claim_notifications'));
+/* What Cloudflare Pages actually runs, with nothing set in the dashboard yet. */
+const page = async (path, o = {}, env = {}) => {
+  const res = await onRequest({ request: new Request('https://site.test' + path, o), env });
+  return { status: res.status, body: await res.json() };
+};
+calls = net();
+r = await page('/api/checkout');
+check('Pages reaches the API', r.status === 405 && r.body.error === 'POST only');
+r = await page('/api/nope');
+check('an unknown /api/ path is a JSON 404', r.status === 404 && r.body.error === 'Not found');
+r = await page('/api/usdot', { method: 'POST' });
+check('only the secret is reported missing; public settings are built in',
+  r.status === 503 && /missing SUPABASE_SERVICE_KEY\)/.test(r.body.error));
+r = await page('/api/drain-notifications', { method: 'POST' }, { CRON_SECRET: 'right' });
+check('the email timer is refused without its secret', r.status === 401);
+r = await page('/api/drain-notifications', { method: 'POST', headers: { Authorization: 'Bearer right' } },
+  { CRON_SECRET: 'right', SUPABASE_SERVICE_KEY: 'sb_secret_abc', RESEND_API_KEY: 'x' });
+check('and runs with it', r.status === 200 && !!to(calls, '/rpc/claim_notifications'));
+check('a full batch stays under 50 outside calls',
+  3 + 2 * JSON.parse(to(calls, '/rpc/claim_notifications').body).p_limit <= 50);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

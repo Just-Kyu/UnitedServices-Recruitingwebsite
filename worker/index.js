@@ -1,16 +1,18 @@
-/* United Services — Worker entry point.
+/* United Services — everything under /api/.
  *
- * Serves the static site from /public and handles the things a browser must
- * not do: mint the carrier verification code, and take money.
+ * The site is static files on Cloudflare Pages. This is the part a browser
+ * must not do itself: mint the carrier verification code, look a carrier up,
+ * take money and send email. functions/api/[[path]].js is what Pages runs; it
+ * calls api() below.
  *
- * Secrets, set with `wrangler secret put`:
+ * Secrets, set in the Pages dashboard (Settings > Variables and Secrets):
  *   SUPABASE_SERVICE_KEY   service_role key
  *   RESEND_API_KEY         Resend API key
  *   STRIPE_SECRET_KEY      sk_live_... / sk_test_...
  *   STRIPE_WEBHOOK_SECRET  whsec_...
+ *   CRON_SECRET            lets the database's timer trigger the email send
  *   FMCSA_APP_TOKEN        optional; raises the census API's rate limit
- * Plain vars (wrangler.jsonc):
- *   SUPABASE_URL, SUPABASE_ANON_KEY (public by design), MAIL_FROM, SITE_URL
+ * Public settings are in functions/api/[[path]].js.
  */
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
@@ -575,13 +577,14 @@ async function drain(env, limit) {
   return { claimed: due.length, sent, failed, unknown };
 }
 
-// Manual drain, for setup and for proving the pipe works. Guarded by a shared
-// secret rather than a session: a cron has no user to sign in as.
+// Called every five minutes by the database (marketplace-schedule.sql). Guarded
+// by a shared secret rather than a session: a timer has no user to sign in as.
 async function drainEndpoint(request, env) {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
   if (!env.CRON_SECRET) return json({ error: 'CRON_SECRET is not set' }, 503);
   if (bearer(request) !== env.CRON_SECRET) return json({ error: 'Not authorised' }, 401);
-  const out = await drain(env, 25);
+  // Two calls per email plus three. Cloudflare's free plan allows 50 per request.
+  const out = await drain(env, 20);
   return json(out, out.error ? 503 : 200);
 }
 
@@ -595,34 +598,12 @@ const ROUTES = {
   '/api/drain-notifications': drainEndpoint
 };
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const handler = ROUTES[url.pathname];
-
-    if (handler) {
-      try { return await handler(request, env); }
-      catch (e) { return json({ error: e.message || 'Unexpected error' }, 500); }
-    }
-    if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
-
-    return env.ASSETS.fetch(request);
-  },
-
-  // Cloudflare cron; see wrangler.jsonc for the schedule. Releasing drivers
-  // whose 48 hours ran out does not depend on email being set up, so it runs
-  // first and on its own.
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil((async function () {
-      if (!need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY'])) {
-        await pg(env, 'sweep_expired_locks', {}, env.SUPABASE_SERVICE_KEY)
-          .then((n) => console.log('released holds', n))
-          .catch((e) => console.log('release failed', e.message));
-      }
-      console.log('notification drain', JSON.stringify(await drain(env, 50)));
-    })());
-  }
-};
+export async function api(request, env) {
+  const handler = ROUTES[new URL(request.url).pathname];
+  if (!handler) return json({ error: 'Not found' }, 404);
+  try { return await handler(request, env); }
+  catch (e) { return json({ error: e.message || 'Unexpected error' }, 500); }
+}
 
 // Exported for the signature tests in worker/verify.test.mjs.
 export { verifyStripe };
