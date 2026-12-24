@@ -231,5 +231,15 @@ select company, tags from offers order by company;   -- superuser read, not the 
 alter table offers disable trigger offers_no_discriminatory_tags;
 insert into offers (company, tags) values ('Legacy Co', array['Men only','age: 25-60']);
 alter table offers enable trigger offers_no_discriminatory_tags;
+do $$ begin
+  update offers set is_published = false where company = 'Legacy Co';
+  begin
+    update offers set is_published = true where company = 'Legacy Co';
+    raise exception 'SECURITY FAIL: republished with the tag' using errcode = 'triggered_action_exception';
+  exception when raise_exception then raise notice 'PASS: a bad ad can be hidden, not republished'; end;
+  alter table offers disable trigger offers_no_discriminatory_tags;
+  update offers set is_published = true where company = 'Legacy Co';
+  alter table offers enable trigger offers_no_discriminatory_tags;
+end $$;
 set role authenticated; set test.uid = 'ad000000-0000-0000-0000-000000000001';
 select flagged_tags, offers_live from admin_overview();

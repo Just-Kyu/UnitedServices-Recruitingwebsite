@@ -2230,6 +2230,7 @@ create or replace function public.reject_discriminatory_tags()
 returns trigger language plpgsql set search_path = public as $$
 declare t text;
 begin
+  if not new.is_published then return new; end if;
   foreach t in array coalesce(new.tags, '{}') loop
     if t ~* '(^|[^a-z])(men|women|male|female)([^a-z]|$)'
        or t ~* 'age\s*[:：]?\s*[0-9]'
