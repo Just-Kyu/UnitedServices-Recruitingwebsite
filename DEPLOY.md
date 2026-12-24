@@ -4,7 +4,7 @@ A runbook, in order. Each step says how to tell it worked. Nothing here is
 reversible by guessing, so do not skip the checks.
 
 Three accounts are involved: **Supabase** (database, auth), **Cloudflare**
-(the site and the Worker), **Stripe** (card payments). Plus **Resend** for
+(the site and the code behind it), **Stripe** (card payments). Plus **Resend** for
 email.
 
 ---
@@ -22,7 +22,7 @@ Rotating invalidates the old one. Until you do, everything below is being
 built on a key that is written down somewhere outside your control.
 
 Nothing in this repository contains that key, and nothing should: it goes
-into the Worker as a secret in step 6.
+into Cloudflare as a secret in step 6.
 
 ---
 
@@ -45,9 +45,10 @@ database and then again over itself.
 | 9 | `supabase/marketplace-billing.sql` | credit packs, the starter pack, refunds |
 | 10 | `supabase/marketplace-notifications.sql` | the email outbox |
 | 11 | `supabase/marketplace-refunds.sql` | the no-contact refund |
-| 12 | `supabase/admin-rebuild.sql` | **last** — tightens the admin policies |
+| 12 | `supabase/marketplace-schedule.sql` | the two timed jobs: 48-hour release, queued email |
+| 13 | `supabase/admin-rebuild.sql` | **last** — tightens the admin policies |
 
-**Step 12 prints a warning** that no admin exists. That is expected; step 2
+**File 13 prints a warning** that no admin exists. That is expected; step 2
 below fixes it. It needs `is_admin()` from file 7, which is why it is last.
 
 **Check it worked.** This should return `4`:
@@ -58,14 +59,14 @@ select count(*) from pg_policies
 ```
 
 Two of those four must have `is_admin()` as their condition. If they say
-`true` instead, file 12 did not run.
+`true` instead, file 13 did not run.
 
 ---
 
 ## 2. Give yourself the operator role
 
 Until now, offers and leads were writable by any signed-in Supabase user.
-File 12 changed that to "only an account whose profile says admin". Your
+File 13 changed that to "only an account whose profile says admin". Your
 existing admin login has no profile row, so **`/admin` will not work until
 you run this**:
 
@@ -110,7 +111,7 @@ on conflict (key) do nothing;
    sends only a pack id; `tests/portal-check.js` asserts that.)
 2. Get your **secret key** from Stripe → Developers → API keys.
 3. Add a **webhook endpoint**: `https://us-unitedservices.com/api/stripe-webhook`
-   Subscribe to all four of these — the Worker handles each, and leaving one
+   Subscribe to all four of these — the site handles each, and leaving one
    out means that case silently never credits or never reverses:
    - `checkout.session.completed`
    - `checkout.session.async_payment_succeeded` (delayed payment methods)
@@ -127,7 +128,7 @@ Use **test mode** first. Everything below works identically with test keys.
 Two separate things send email, and **both** need setting up. Missing the
 second one is silent and fatal.
 
-### 5a. Resend — for the Worker's mail
+### 5a. Resend — for the site's own mail
 
 This covers carrier verification codes, CDL request alerts and the
 exclusivity prompts.
@@ -142,7 +143,7 @@ Free tier is 3,000 a month / 100 a day, which is ample at this volume.
 
 ### 5b. Supabase custom SMTP — for sign-up confirmation
 
-**Sign-up confirmation email is sent by Supabase, not by the Worker.** On a
+**Sign-up confirmation email is sent by Supabase, not by the site.** On a
 project with no custom SMTP configured, Supabase:
 
 > "will refuse to deliver messages to addresses that are not part of the
@@ -178,46 +179,63 @@ minute. If it does not, this step is not done, whatever the dashboard says.
 > the sign-in page tells people to expect. Only switch the template to a
 > numeric code if you specifically want one.
 
-## 6. Worker secrets
+## 6. Secrets, in Cloudflare
 
-These never go in `wrangler.jsonc` — that file is committed. Run each and
-paste the value when prompted:
+The site runs on **Cloudflare Pages**. Its `/api/` addresses are what send
+verification codes, take payments and send email, and they need these keys.
 
-```bash
-npx wrangler secret put SUPABASE_SERVICE_KEY    # the NEW key from step 0
-npx wrangler secret put STRIPE_SECRET_KEY
-npx wrangler secret put STRIPE_WEBHOOK_SECRET
-npx wrangler secret put RESEND_API_KEY
-npx wrangler secret put CRON_SECRET             # any long random string
-```
+**Cloudflare → Workers & Pages → unitedservices-recruitingwebsite → Settings
+→ Variables and Secrets.** Choose **Production**, add each one, and pick the
+encrypted / secret type:
 
-The non-secret settings (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `MAIL_FROM`,
-`SITE_URL`) are already in `wrangler.jsonc`. The anon key is public by design;
-if you ever change it in Supabase, change it there and in `public/js/config.js`.
+| Name | Where to get it |
+|---|---|
+| `SUPABASE_SERVICE_KEY` | the NEW key from step 0 |
+| `RESEND_API_KEY` | step 5a |
+| `STRIPE_SECRET_KEY` | step 4 |
+| `STRIPE_WEBHOOK_SECRET` | step 4 (`whsec_…`) |
+| `CRON_SECRET` | Supabase → SQL Editor: `select value from public.app_secrets where key = 'cron_secret';` |
 
-**Check:** `npx wrangler secret list` shows all five.
+`CRON_SECRET` was made for you by file 12. Copy it exactly.
+
+Nothing else needs setting. The public settings are already in
+`functions/api/[[path]].js`; if you ever change the Supabase anon key, change
+it there and in `public/js/config.js`.
 
 ---
 
 ## 7. Deploy
 
-```bash
-npx wrangler deploy
+Every merge to `main` deploys by itself. **Secrets only reach a new deploy**,
+so after adding or changing one: Deployments → the latest production one →
+**Retry deployment**.
+
+There is no command to run. Do not use `npx wrangler deploy`: it creates a
+separate Worker that your domain does not point to.
+
+**Check:** open <https://us-unitedservices.com/api/checkout>. It should show
+`{"error":"POST only"}`. If you see the "page not found" page, the `functions`
+folder was not deployed.
+
+Then check the email timer, ten minutes later, in the SQL Editor:
+
+```sql
+select status_code, content, created
+  from net._http_response order by created desc limit 3;
 ```
 
-This publishes the static site **and** the Worker in front of it. The cron
-trigger (`*/5 * * * *`, which releases drivers whose 48 hours ran out and
-sends queued email) is in
-`wrangler.jsonc` and goes live with the deploy.
-
-**Check:** `npx wrangler tail` in one terminal, then load the site. You
-should see requests. Unknown URLs must return a real 404, not the homepage.
+| `status_code` | Meaning |
+|---|---|
+| 200 | working |
+| 401 | `CRON_SECRET` in Cloudflare is not the same as in Supabase |
+| 503 | a secret is missing; `content` names it |
+| 404 | the site's code is not deployed |
 
 ---
 
 ## 8. FMCSA lookups
 
-Nothing to load. When a carrier enters a USDOT in their profile, the Worker
+Nothing to load. When a carrier enters a USDOT in their profile, the site
 asks FMCSA's own Company Census File for that one number and keeps a copy for
 a day. Sign-up never touches FMCSA. About 65% of carriers have an email on
 file; the rest go through the support path, where you call the SAFER phone
@@ -225,11 +243,8 @@ number yourself and mark them verified in the operations console.
 
 FMCSA limits how often an anonymous caller may ask. A free app token raises
 that limit: create one at <https://data.transportation.gov> (sign in →
-Developer Settings → App Tokens), then
-
-```bash
-npx wrangler secret put FMCSA_APP_TOKEN
-```
+Developer Settings → App Tokens), then add it in Cloudflare as
+`FMCSA_APP_TOKEN`, the same way as step 6.
 
 It works without one, but a busy hour may show carriers "We could not reach
 FMCSA just now", so set it before you launch.
@@ -257,8 +272,9 @@ In order, as a real carrier would:
 7. **Refund** in Stripe. The credits should come back off the balance —
    never below zero.
 
-If step 4 produces no email, the cron has not fired yet (up to 5 minutes),
-or Resend's domain is not verified.
+If step 4 produces no email, wait: alerts to a driver are held for 10
+minutes, then go out on the next 5-minute run. Still nothing? Run the check in
+step 7, and make sure Resend shows the domain as verified.
 
 ---
 
@@ -284,7 +300,7 @@ Worth knowing before you launch:
 | | |
 |---|---|
 | Supabase free tier | $0 |
-| Cloudflare Workers free tier (incl. cron) | $0 |
+| Cloudflare Pages free tier | $0 |
 | Resend free tier | $0 |
 | Stripe | 2.9% + 30¢ per charge |
 | Domain | ~$12/year |

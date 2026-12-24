@@ -7,7 +7,7 @@
 -- 1. An outbox, not a direct send. Rows are written by triggers inside the
 --    same transaction as the event that caused them. If the transaction rolls
 --    back the email goes with it, and nothing can send a notice about a
---    request that was never recorded. A Worker on a cron drains the table.
+--    request that was never recorded. The site drains the table on a timer.
 --
 -- 2. "Only when they are not online" is checked when the mail is SENT, not
 --    when it is queued. A driver who opens the portal two minutes after a
@@ -272,7 +272,7 @@ begin
   end if;
 end $$;
 
--- A row stuck in 'sending' means the Worker died mid-flight. Put it back.
+-- A row stuck in 'sending' means a run died mid-flight. Put it back.
 create or replace function public.requeue_stuck_notifications()
 returns int
 language sql security definer set search_path = public as $$

@@ -37,9 +37,10 @@ node ../tests/admin-check.js     # the operations portal
   add-offer form refuses them before the round trip
 - a signed-in non-admin gets a plain refusal and **no admin query is attempted**
 
-Two Node suites need no server:
+Three Node suites need no server:
 
 ```bash
+node worker/usdot.test.mjs       # keys, FMCSA lookup, the Cloudflare Pages entry point
 node worker/verify.test.mjs      # Stripe webhook signature verification
 node worker/mail.test.mjs        # every notification email template
 ```
@@ -52,3 +53,8 @@ push phone contact rather than the site.
 It checks a genuine signature passes and that a tampered body, a foreign
 secret, a stale or future timestamp, a truncated digest and a malformed
 header are all refused.
+
+`supabase/tests/07-schedule-test.sql` needs its stand-ins first, because plain
+Postgres has no `pg_cron` or `pg_net`: load the schema, then
+`07-schedule-shim.sql`, then `marketplace-schedule.sql` without its two
+`create extension` lines, then the test.

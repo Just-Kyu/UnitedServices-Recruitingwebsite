@@ -49,7 +49,7 @@ Nobody can self-assign `admin` — the `profiles_self_insert` policy only accept
 
 ## 4. FMCSA records
 
-Nothing to load. The Worker fetches a carrier's record from FMCSA's Company
+Nothing to load. The site fetches a carrier's record from FMCSA's Company
 Census File when they enter their USDOT, and stores that one row in
 `fmcsa_census`. The email address is on file for roughly 65% of carriers, and
 it can be years old, so it is not always live. That is why step 5 exists.
@@ -78,25 +78,17 @@ carrier whose number is already registered reaches you instead of dead-ending.
 `sweep_expired_locks()` releases drivers whose carrier went quiet for 48 hours.
 It must run on a timer — if it never runs, drivers stay locked forever.
 
-The Worker's cron does this every five minutes, so there is nothing to
-schedule. The function is deliberately not callable from the browser.
+`marketplace-schedule.sql` runs it every five minutes with `pg_cron`, inside
+the database. The function is deliberately not callable from the browser.
 
-## 7. Set the Worker secrets
+## 7. Set the secrets
 
-The verification email is sent by `worker/index.js`, because the one-time code
-is minted by `issue_verification_code()`, which is revoked from the browser.
-Only the service-role key can reach it, and that key must never be in a page.
+The verification email is sent by the site's `/api/` code, because the one-time
+code is minted by `issue_verification_code()`, which is revoked from the
+browser. Only the service-role key can reach it, and that key must never be in
+a page. Steps 6 and 7 of `DEPLOY.md` list every secret and where it goes.
 
-```bash
-wrangler secret put SUPABASE_SERVICE_KEY   # Supabase → Settings → API → service_role
-wrangler secret put RESEND_API_KEY         # resend.com → API Keys
-wrangler secret put STRIPE_SECRET_KEY      # Stripe → Developers → API keys
-wrangler secret put STRIPE_WEBHOOK_SECRET  # from the webhook you add below
-wrangler secret put CRON_SECRET            # any long random string: openssl rand -hex 32
-```
-
-`SUPABASE_URL`, `MAIL_FROM` and `SITE_URL` are plain vars in `wrangler.jsonc`.
-Each endpoint returns 503 naming what it is missing rather than failing
+Each address returns 503 naming what it is missing rather than failing
 silently, so a half-configured deploy says so.
 
 ## 8. Add the Stripe webhook
@@ -135,9 +127,8 @@ Two things the code already handles, worth knowing about:
 ## 9. Email alerts
 
 `marketplace-notifications.sql` adds an outbox table. Triggers write to it in
-the same transaction as the event, and a Cloudflare cron drains it every five
-minutes — `"triggers": { "crons": ["*/5 * * * *"] }` in `wrangler.jsonc`, which
-is free on Workers. Nothing extra to schedule.
+the same transaction as the event. `marketplace-schedule.sql` then calls the
+site every five minutes to send what is waiting.
 
 Who gets what:
 
@@ -159,13 +150,13 @@ Two rules the drain applies, both at send time rather than queue time:
   late and wrong.
 
 Failures retry with a growing delay and give up after four attempts. A row
-stuck mid-send because the Worker died is put back by the next run.
+stuck mid-send because a run was cut off is put back by the next run.
 
 Drivers can turn the CDL alert off in their portal. They are still told when a
 carrier pays for their details — that one is about their own personal data, not
 a marketing preference.
 
-To test the pipe without waiting for the cron:
+To test the pipe without waiting for the timer:
 
 ```bash
 curl -X POST https://us-unitedservices.com/api/drain-notifications \
@@ -197,7 +188,7 @@ reach nothing.
   covering the reveal price, so a harvester needs a real card and a real
   transaction before asking for a single licence number.
 - **It does not send email itself.** Triggers write to the `notifications`
-  outbox; a Worker on a cron sends. If that cron is not running, drivers are
+  outbox; the site sends, when the database's timer calls it. If that timer is not running, drivers are
   never told a carrier asked for their CDL, and carriers are never asked
   whether they made contact — which means the 48-hour auto-release is
   releasing people who were never asked the question. Check step 9.
