@@ -155,17 +155,22 @@ begin
   return query select v.usdot, v.legal_name, v.status::text;
 end $$;
 
+-- Dropped first: Postgres will not change what an existing function returns.
+drop function if exists public.admin_tickets(text);
 create or replace function public.admin_tickets(p_status text default 'open')
 returns table (
   id uuid, kind text, usdot bigint, email text, name text, phone text,
   message text, status text, created_at timestamptz, handled_at timestamptz,
-  carrier_name text, census_name text, census_phone text
+  carrier_name text, census_name text, census_phone text,
+  pack_credits int, amount_cents int
 )
 language sql stable security definer set search_path = public as $$
   select t.id, t.kind, t.usdot, t.email, t.name, t.phone,
          t.message, t.status, t.created_at, t.handled_at,
-         c.legal_name, f.legal_name, f.phone
+         c.legal_name, f.legal_name, f.phone,
+         p.credits, t.amount_cents
     from public.support_tickets t
+    left join public.credit_packs p on p.id = t.pack_id
     left join public.carriers c on c.usdot = t.usdot
     left join public.fmcsa_census f on f.usdot = t.usdot
    where public.is_admin() and (p_status is null or t.status = p_status)
@@ -188,6 +193,36 @@ begin
   perform public.audit('ticket_resolved', 'ticket', p_ticket,
     jsonb_build_object('note', btrim(coalesce(p_note, ''))));
   return true;
+end $$;
+
+-- The money for a credit order has arrived. Goes through the same function as
+-- a card payment, so revenue, the starter cap and the history all stay right.
+create or replace function public.admin_confirm_payment(p_ticket uuid, p_note text)
+returns table (credited int, balance int, legal_name text)
+language plpgsql security definer set search_path = public as $$
+declare v_t record; v_g record;
+begin
+  if not public.is_admin() then raise exception 'admin only'; end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception 'say how they paid, with the payment reference';
+  end if;
+
+  select * into v_t from public.support_tickets
+   where id = p_ticket and kind = 'credit_order' and status = 'open' for update;
+  if not found then raise exception 'order not found, already handled, or replaced by a newer one'; end if;
+
+  select * into v_g from public.grant_pack_credits(
+    v_t.carrier_id, v_t.pack_id, 'manual:' || v_t.id, v_t.amount_cents);
+
+  update public.support_tickets
+     set status = 'resolved', handled_at = now(), handled_by = auth.uid(),
+         message = message || E'\n\n--- paid ---\n' || btrim(p_note)
+   where id = p_ticket;
+  perform public.audit('payment_confirmed', 'carrier', v_t.carrier_id,
+    jsonb_build_object('ticket', p_ticket, 'paid_cents', v_t.amount_cents, 'note', btrim(p_note)));
+
+  return query select v_g.credited, v_g.balance, c.legal_name
+                 from public.carriers c where c.id = v_t.carrier_id;
 end $$;
 
 -- Disputes carry what was paid, so the operator decides with the number in
@@ -424,7 +459,8 @@ create trigger offers_no_discriminatory_tags
 grant execute on function
   public.admin_overview(), public.admin_verify_queue(),
   public.admin_mark_verified(uuid, text), public.admin_tickets(text),
-  public.admin_resolve_ticket(uuid, text), public.admin_disputes(text),
+  public.admin_resolve_ticket(uuid, text), public.admin_confirm_payment(uuid, text),
+  public.admin_disputes(text),
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
@@ -437,7 +473,8 @@ to authenticated;
 revoke execute on function
   public.admin_overview(), public.admin_verify_queue(),
   public.admin_mark_verified(uuid, text), public.admin_tickets(text),
-  public.admin_resolve_ticket(uuid, text), public.admin_disputes(text),
+  public.admin_resolve_ticket(uuid, text), public.admin_confirm_payment(uuid, text),
+  public.admin_disputes(text),
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),

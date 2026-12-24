@@ -688,6 +688,7 @@
     }).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
+      if (res.j.by_request) return ask(btn, id);
       if (!res.ok || !res.j.url) throw new Error(res.j.error || 'Could not start checkout');
       // Stripe usually tells our server before it sends the customer back, so on
       // return the balance has often already moved. Remember where it started.
@@ -696,6 +697,18 @@
     }).catch(function (err) {
       A.busy(btn, false);
       A.say('#pack-msg', A.clean(err), 'bad');
+    });
+  }
+
+  // No card payments yet: ask for the pack, and the operator sends payment
+  // details. The credits are added when the money arrives.
+  function ask(btn, id) {
+    return A.rpc('request_credits', { p_pack: id }).then(function (r) {
+      var o = r[0];
+      A.busy(btn, false);
+      A.say('#pack-msg', 'Request sent: ' + o.credits + ' credits for ' + money(o.price_cents) +
+        '. We will email payment details to ' + o.email +
+        '. Your credits are added here once the payment arrives.', 'ok');
     });
   }
 

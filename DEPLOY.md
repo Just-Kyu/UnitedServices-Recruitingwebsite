@@ -78,6 +78,12 @@ every stored CDL is unreadable for good.** Keep a copy in a password manager.
 
 ## 4. Stripe
 
+**Optional at first.** While `STRIPE_SECRET_KEY` is not set, a carrier who picks
+a pack sends you a payment request instead. It appears in `/app/admin` under
+Support. Email them your payment details, and when the money arrives, type the
+payment reference and press **received, add credits**. Add the Stripe keys later
+and the same buttons take cards; nothing else changes.
+
 1. **Products are not needed** — prices are decided server-side from
    `price_table`, so a carrier cannot send their own amount. (The browser
    sends only a pack id; `tests/portal-check.js` asserts that.)

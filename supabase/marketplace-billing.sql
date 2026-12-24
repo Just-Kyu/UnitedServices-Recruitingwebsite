@@ -192,6 +192,55 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- Buying without Stripe. The carrier asks for a pack, the operator sends them
+-- payment details, and admin_confirm_payment (admin-rebuild.sql) adds the
+-- credits once the money is there. Asking moves nothing.
+-- ---------------------------------------------------------------------------
+alter table public.support_tickets add column if not exists carrier_id   uuid references public.carriers(id) on delete set null;
+alter table public.support_tickets add column if not exists pack_id      text references public.credit_packs(id);
+alter table public.support_tickets add column if not exists amount_cents int;
+create unique index if not exists support_tickets_one_order_idx
+  on public.support_tickets (carrier_id) where kind = 'credit_order' and status = 'open';
+
+create or replace function public.request_credits(p_pack text)
+returns table (credits int, price_cents int, email text)
+language plpgsql security definer set search_path = public as $$
+declare
+  v_q     record;
+  v_c     record;
+  v_email text;
+begin
+  -- The same rules as paying by card: verified, not blocked, starter cap.
+  select * into v_q from public.checkout_quote(p_pack);
+  if not v_q.eligible then raise exception '%', v_q.reason; end if;
+
+  select * into v_c from public.carriers where id = v_q.carrier_id for update;
+  select u.email into v_email from auth.users u where u.id = auth.uid();
+
+  if not exists (select 1 from public.support_tickets t
+                  where t.kind = 'credit_order' and t.status = 'open'
+                    and t.carrier_id = v_q.carrier_id
+                    and t.pack_id = v_q.pack_id and t.amount_cents = v_q.price_cents) then
+    -- Changing their mind makes a new ticket rather than editing the old one,
+    -- so an operator looking at the old amount cannot confirm the new pack.
+    update public.support_tickets t set status = 'replaced', handled_at = now()
+     where t.kind = 'credit_order' and t.status = 'open' and t.carrier_id = v_q.carrier_id;
+
+    insert into public.support_tickets
+      (kind, usdot, email, name, phone, message, carrier_id, pack_id, amount_cents)
+    values ('credit_order', v_c.usdot, v_email, v_c.contact_name, v_c.contact_phone,
+            'Wants to buy ' || v_q.credits || ' credits for $'
+              || to_char(v_q.price_cents / 100.0, 'FM999990.00') || '.',
+            v_q.carrier_id, v_q.pack_id, v_q.price_cents);
+  end if;
+
+  return query select v_q.credits, v_q.price_cents, v_email;
+end $$;
+
+revoke execute on function public.request_credits(text) from public, anon, authenticated;
+grant  execute on function public.request_credits(text) to authenticated;
+
+-- ---------------------------------------------------------------------------
 -- Postgres grants EXECUTE on every new function to PUBLIC, and anon inherits
 -- PUBLIC. The blanket revoke in marketplace-schema.sql ran before these
 -- functions existed, so each one needs revoking again here.

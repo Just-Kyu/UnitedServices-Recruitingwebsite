@@ -220,7 +220,11 @@ async function checkout(request, env) {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
   const missing = need(env, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_KEY', 'STRIPE_SECRET_KEY']);
-  if (missing) return json({ error: `Payments are not configured yet (missing ${missing.join(', ')}).` }, 503);
+  // Without Stripe the page sends the operator a payment request instead.
+  if (missing) return json({
+    error: `Payments are not configured yet (missing ${missing.join(', ')}).`,
+    by_request: missing.includes('STRIPE_SECRET_KEY')
+  }, 503);
 
   const userToken = bearer(request);
   if (!userToken) return json({ error: 'Sign in first' }, 401);
