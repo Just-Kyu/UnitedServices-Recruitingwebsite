@@ -124,6 +124,7 @@
   var TICKET_LABEL = {
     duplicate_usdot: 'Duplicate USDOT',
     verify_help: 'Cannot reach the FMCSA email',
+    credit_order: 'Wants to buy credits',
     other: 'Support'
   };
 
@@ -148,10 +149,25 @@
                 A.esc(t.census_phone) + '</b></div>' : '') +
             (t.message ? '<div class="qbody">' + A.esc(t.message) + '</div>' : '') +
           '</div>' +
-          noteRow(id, 'What did you do about it? (optional)',
-            '<button class="b ghost" data-ticket="' + t.id + '" data-id="' + id + '">Mark handled</button>') +
+          (t.kind === 'credit_order'
+            ? noteRow(id, 'How they paid, and the payment reference',
+                '<button class="b" data-paid="' + t.id + '" data-id="' + id + '">' +
+                  A.esc(money(t.amount_cents)) + ' received, add ' + A.esc(t.pack_credits) + ' credits</button>' +
+                '<button class="b ghost" data-ticket="' + t.id + '" data-id="' + id + '">Close, not paid</button>')
+            : noteRow(id, 'What did you do about it? (optional)',
+                '<button class="b ghost" data-ticket="' + t.id + '" data-id="' + id + '">Mark handled</button>')) +
         '</div>';
       }).join('') : '<div class="empty">No open tickets.</div>';
+
+      A.all('[data-paid]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.dataset.id;
+          A.busy(b, true);
+          A.rpc('admin_confirm_payment', { p_ticket: b.dataset.paid, p_note: note(id) })
+            .then(refreshToday)
+            .catch(function (e) { A.busy(b, false); fail(id, e); });
+        });
+      });
 
       A.all('[data-ticket]').forEach(function (b) {
         b.addEventListener('click', function () {

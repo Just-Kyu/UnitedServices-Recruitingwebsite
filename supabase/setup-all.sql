@@ -74,80 +74,6 @@ create policy "anon_insert_company_leads"
   with check (true);
 
 
--- ===== published-views.sql =====
-
-alter table public.company_leads add column if not exists is_published boolean not null default true;
-alter table public.driver_leads  add column if not exists is_published boolean not null default true;
-
-create index if not exists company_leads_published_idx on public.company_leads (is_published, created_at desc);
-create index if not exists driver_leads_published_idx  on public.driver_leads  (is_published, created_at desc);
-
-drop view if exists public.published_offers;
-create view public.published_offers
-with (security_invoker = false)
-as
-select
-  id,
-  created_at,
-  company,
-  equipment,
-  hire_count,
-  notes
-from public.company_leads
-where is_published = true;
-
-drop view if exists public.published_drivers;
-create view public.published_drivers
-with (security_invoker = false)
-as
-select
-  id,
-  created_at,
-  cdl_class,
-  years,
-  equipment,
-  route,
-  sap_status,
-  location,
-  notes
-from public.driver_leads
-where is_published = true;
-
-grant select on public.published_offers  to anon, authenticated;
-grant select on public.published_drivers to anon, authenticated;
-
-revoke select, update, delete on public.driver_leads  from anon;
-revoke select, update, delete on public.company_leads from anon;
-
--- ===== security-fix.sql =====
-
-drop policy if exists "anon_select_published_company_leads" on public.company_leads;
-drop policy if exists "anon_select_published_driver_leads"  on public.driver_leads;
-
-drop view if exists public.published_offers;
-create view public.published_offers
-with (security_invoker = false)
-as
-select id, created_at, company, equipment, hire_count, notes
-from public.company_leads
-where is_published = true;
-
-drop view if exists public.published_drivers;
-create view public.published_drivers
-with (security_invoker = false)
-as
-select id, created_at, cdl_class, years, equipment, route,
-       sap_status, location, notes
-from public.driver_leads
-where is_published = true;
-
-grant select on public.published_offers  to anon, authenticated;
-grant select on public.published_drivers to anon, authenticated;
-
-revoke select, update, delete on public.driver_leads  from anon;
-revoke select, update, delete on public.company_leads from anon;
-
-
 -- ===== admin-schema.sql =====
 
 create table if not exists public.offers (
@@ -1217,17 +1143,16 @@ begin
 
   select * into v_row from public.carrier_verifications
    where carrier_id = v_carrier and consumed_at is null and expires_at > now()
-   order by created_at desc limit 1;
+   order by created_at desc limit 1 for update;
   if not found then raise exception 'that code has expired -- request a new one'; end if;
 
   if v_row.attempts >= 5 then
-    update public.carrier_verifications set consumed_at = now() where id = v_row.id;
     raise exception 'too many wrong attempts -- request a new code';
   end if;
 
   if v_row.code_hash <> encode(digest(coalesce(p_code, ''), 'sha256'), 'hex') then
     update public.carrier_verifications set attempts = attempts + 1 where id = v_row.id;
-    raise exception 'that code is not right (% of 5 attempts used)', v_row.attempts + 1;
+    return false;
   end if;
 
   update public.carrier_verifications set consumed_at = now() where id = v_row.id;
@@ -1438,6 +1363,47 @@ begin
 
   return query select v_take, v_bal, v_orig.carrier_id;
 end $$;
+
+alter table public.support_tickets add column if not exists carrier_id   uuid references public.carriers(id) on delete set null;
+alter table public.support_tickets add column if not exists pack_id      text references public.credit_packs(id);
+alter table public.support_tickets add column if not exists amount_cents int;
+create unique index if not exists support_tickets_one_order_idx
+  on public.support_tickets (carrier_id) where kind = 'credit_order' and status = 'open';
+
+create or replace function public.request_credits(p_pack text)
+returns table (credits int, price_cents int, email text)
+language plpgsql security definer set search_path = public as $$
+declare
+  v_q     record;
+  v_c     record;
+  v_email text;
+begin
+  select * into v_q from public.checkout_quote(p_pack);
+  if not v_q.eligible then raise exception '%', v_q.reason; end if;
+
+  select * into v_c from public.carriers where id = v_q.carrier_id for update;
+  select u.email into v_email from auth.users u where u.id = auth.uid();
+
+  if not exists (select 1 from public.support_tickets t
+                  where t.kind = 'credit_order' and t.status = 'open'
+                    and t.carrier_id = v_q.carrier_id
+                    and t.pack_id = v_q.pack_id and t.amount_cents = v_q.price_cents) then
+    update public.support_tickets t set status = 'replaced', handled_at = now()
+     where t.kind = 'credit_order' and t.status = 'open' and t.carrier_id = v_q.carrier_id;
+
+    insert into public.support_tickets
+      (kind, usdot, email, name, phone, message, carrier_id, pack_id, amount_cents)
+    values ('credit_order', v_c.usdot, v_email, v_c.contact_name, v_c.contact_phone,
+            'Wants to buy ' || v_q.credits || ' credits for $'
+              || to_char(v_q.price_cents / 100.0, 'FM999990.00') || '.',
+            v_q.carrier_id, v_q.pack_id, v_q.price_cents);
+  end if;
+
+  return query select v_q.credits, v_q.price_cents, v_email;
+end $$;
+
+revoke execute on function public.request_credits(text) from public, anon, authenticated;
+grant  execute on function public.request_credits(text) to authenticated;
 
 revoke execute on function public.checkout_quote(text) from public, anon, authenticated;
 grant  execute on function public.checkout_quote(text) to authenticated;
@@ -2077,17 +2043,21 @@ begin
   return query select v.usdot, v.legal_name, v.status::text;
 end $$;
 
+drop function if exists public.admin_tickets(text);
 create or replace function public.admin_tickets(p_status text default 'open')
 returns table (
   id uuid, kind text, usdot bigint, email text, name text, phone text,
   message text, status text, created_at timestamptz, handled_at timestamptz,
-  carrier_name text, census_name text, census_phone text
+  carrier_name text, census_name text, census_phone text,
+  pack_credits int, amount_cents int
 )
 language sql stable security definer set search_path = public as $$
   select t.id, t.kind, t.usdot, t.email, t.name, t.phone,
          t.message, t.status, t.created_at, t.handled_at,
-         c.legal_name, f.legal_name, f.phone
+         c.legal_name, f.legal_name, f.phone,
+         p.credits, t.amount_cents
     from public.support_tickets t
+    left join public.credit_packs p on p.id = t.pack_id
     left join public.carriers c on c.usdot = t.usdot
     left join public.fmcsa_census f on f.usdot = t.usdot
    where public.is_admin() and (p_status is null or t.status = p_status)
@@ -2110,6 +2080,34 @@ begin
   perform public.audit('ticket_resolved', 'ticket', p_ticket,
     jsonb_build_object('note', btrim(coalesce(p_note, ''))));
   return true;
+end $$;
+
+create or replace function public.admin_confirm_payment(p_ticket uuid, p_note text)
+returns table (credited int, balance int, legal_name text)
+language plpgsql security definer set search_path = public as $$
+declare v_t record; v_g record;
+begin
+  if not public.is_admin() then raise exception 'admin only'; end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception 'say how they paid, with the payment reference';
+  end if;
+
+  select * into v_t from public.support_tickets
+   where id = p_ticket and kind = 'credit_order' and status = 'open' for update;
+  if not found then raise exception 'order not found, already handled, or replaced by a newer one'; end if;
+
+  select * into v_g from public.grant_pack_credits(
+    v_t.carrier_id, v_t.pack_id, 'manual:' || v_t.id, v_t.amount_cents);
+
+  update public.support_tickets
+     set status = 'resolved', handled_at = now(), handled_by = auth.uid(),
+         message = message || E'\n\n--- paid ---\n' || btrim(p_note)
+   where id = p_ticket;
+  perform public.audit('payment_confirmed', 'carrier', v_t.carrier_id,
+    jsonb_build_object('ticket', p_ticket, 'paid_cents', v_t.amount_cents, 'note', btrim(p_note)));
+
+  return query select v_g.credited, v_g.balance, c.legal_name
+                 from public.carriers c where c.id = v_t.carrier_id;
 end $$;
 
 create or replace function public.admin_disputes(p_status text default 'open')
@@ -2305,6 +2303,7 @@ create or replace function public.reject_discriminatory_tags()
 returns trigger language plpgsql set search_path = public as $$
 declare t text;
 begin
+  if not new.is_published then return new; end if;
   foreach t in array coalesce(new.tags, '{}') loop
     if t ~* '(^|[^a-z])(men|women|male|female)([^a-z]|$)'
        or t ~* 'age\s*[:：]?\s*[0-9]'
@@ -2324,7 +2323,8 @@ create trigger offers_no_discriminatory_tags
 grant execute on function
   public.admin_overview(), public.admin_verify_queue(),
   public.admin_mark_verified(uuid, text), public.admin_tickets(text),
-  public.admin_resolve_ticket(uuid, text), public.admin_disputes(text),
+  public.admin_resolve_ticket(uuid, text), public.admin_confirm_payment(uuid, text),
+  public.admin_disputes(text),
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
@@ -2334,18 +2334,22 @@ to authenticated;
 revoke execute on function
   public.admin_overview(), public.admin_verify_queue(),
   public.admin_mark_verified(uuid, text), public.admin_tickets(text),
-  public.admin_resolve_ticket(uuid, text), public.admin_disputes(text),
+  public.admin_resolve_ticket(uuid, text), public.admin_confirm_payment(uuid, text),
+  public.admin_disputes(text),
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
   public.admin_audit(int), public.reject_discriminatory_tags()
 from public, anon;
 
+drop view if exists public.published_offers;
+drop view if exists public.published_drivers;
+
 do $$
 declare t text;
 begin
   foreach t in array array[
-    'driver_leads','company_leads','offers','drivers','published_offers','published_drivers',
+    'driver_leads','company_leads','offers','drivers',
     'profiles','price_table','credit_packs','fmcsa_census','carriers','carrier_users',
     'carrier_verifications','driver_profiles','driver_cdl','cdl_requests','contact_unlocks',
     'credit_ledger','disputes','support_tickets','intro_claims','app_secrets','app_settings',
@@ -2358,8 +2362,7 @@ begin
   end loop;
 end $$;
 
-grant select on public.offers, public.drivers, public.published_offers, public.published_drivers,
-                public.price_table, public.credit_packs to anon;
+grant select on public.offers, public.drivers, public.price_table, public.credit_packs to anon;
 
 grant insert on public.driver_leads, public.company_leads to anon, authenticated;
 drop policy if exists member_insert_driver_leads on public.driver_leads;

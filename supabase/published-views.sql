@@ -1,3 +1,7 @@
+-- RETIRED. DO NOT RUN. The views below publish every application by default,
+-- SAP answers and notes included. No page uses them, and admin-rebuild.sql
+-- removes them. Kept only as history.
+
 -- United Services — public board views
 -- Run this in Supabase SQL Editor AFTER schema.sql.
 --

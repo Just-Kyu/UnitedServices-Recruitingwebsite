@@ -268,7 +268,7 @@ async function start() {
     } catch (e) { json(500, { message: 'LOCAL STACK: ' + e.stack }); }
   });
   await new Promise((r) => server.listen(PORT, r));
-  return { world, BASE, WHSEC, sql: (q, p) => db.query(q, p).then((r) => r.rows),
+  return { env, world, BASE, WHSEC, sql: (q, p) => db.query(q, p).then((r) => r.rows),
     job: async (n) => { const [j] = await db.query('select command from cron.job where jobname=$1', [n]).then((r) => r.rows); return db.query(j.command); },
     stop: async () => { server.close(); server.closeAllConnections(); await db.end(); } };
 }

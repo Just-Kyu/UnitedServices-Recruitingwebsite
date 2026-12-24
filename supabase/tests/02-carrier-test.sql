@@ -42,9 +42,16 @@ select :'got_code' as code_returned,
 
 \echo '=== 5. a wrong code is refused and counted ==='
 set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
-do $$ begin perform verify_carrier_code('000000'); raise notice 'code happened to be 000000';
+do $$ begin
+  for i in 1..5 loop
+    if verify_carrier_code('x') then raise exception 'SECURITY FAIL: accepted a wrong code' using errcode = 'triggered_action_exception'; end if;
+  end loop;
+  perform verify_carrier_code('x');
+  raise exception 'SECURITY FAIL: guesses are not limited' using errcode = 'triggered_action_exception';
 exception when triggered_action_exception then raise;
-          when others then raise notice 'PASS: %', sqlerrm; end $$;
+          when others then
+            if sqlerrm not like 'too many wrong attempts%' then raise; end if;
+            raise notice 'PASS: five wrong guesses, then %', sqlerrm; end $$;
 
 \echo '=== 6. the right code verifies the carrier ==='
 reset role;

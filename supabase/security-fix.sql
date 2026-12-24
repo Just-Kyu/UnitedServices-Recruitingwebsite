@@ -1,3 +1,7 @@
+-- RETIRED. DO NOT RUN. The views below publish every application by default,
+-- SAP answers and notes included. No page uses them, and admin-rebuild.sql
+-- removes them. Kept only as history.
+
 -- United Services — SECURITY FIX (run this in the Supabase SQL Editor NOW,
 -- even if you already ran published-views.sql — this supersedes part of it).
 --

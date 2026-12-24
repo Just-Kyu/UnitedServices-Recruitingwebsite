@@ -39,7 +39,7 @@ into Cloudflare as a secret in step 6.
    rebuilt; no rows are deleted. Confirm.
 
 It either finishes completely or changes nothing, and it is safe to run again.
-It is the thirteen separate files joined in order by `build-setup.sh`.
+It is the eleven separate files joined in order by `build-setup.sh`.
 
 **Check:** the result underneath shows:
 
@@ -77,6 +77,12 @@ every stored CDL is unreadable for good.** Keep a copy in a password manager.
 ---
 
 ## 4. Stripe
+
+**Optional at first.** While `STRIPE_SECRET_KEY` is not set, a carrier who picks
+a pack sends you a payment request instead. It appears in `/app/admin` under
+Support. Email them your payment details, and when the money arrives, type the
+payment reference and press **received, add credits**. Add the Stripe keys later
+and the same buttons take cards; nothing else changes.
 
 1. **Products are not needed** — prices are decided server-side from
    `price_table`, so a carrier cannot send their own amount. (The browser

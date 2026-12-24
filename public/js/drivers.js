@@ -1,6 +1,6 @@
 /* United Services Recruiting — available drivers board (For Companies)
  *
- * Reads the public published_drivers view from Supabase and renders each
+ * Reads the public drivers table from Supabase and renders each
  * driver as an anonymized card. Filters: equipment, experience, SAP
  * clearance. Carriers route through admin to request an intro — no PII
  * is ever surfaced here (name/phone/email live in the base table only,

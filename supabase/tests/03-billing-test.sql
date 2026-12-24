@@ -94,3 +94,76 @@ exception when triggered_action_exception then raise;
 update carriers set credits = 10 where usdot = 111111;
 select removed, balance from refund_pack_credits('cs_s1','refund');
 select credits >= 0 as never_negative from carriers where usdot = 111111;
+
+\echo '=== 13. without Stripe: asking for a pack makes one order and moves no credits ==='
+update carriers set credits = 0, contact_name = 'Pat', contact_phone = '5551230000' where usdot = 111111;
+update profiles set role = 'admin' where id = 'aa000000-0000-0000-0000-000000000002';
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
+select * from request_credits('pack_100');
+select * from request_credits('pack_100');
+do $$ begin
+  perform admin_confirm_payment(gen_random_uuid(), 'I paid, honest');
+  raise exception 'SECURITY FAIL: a carrier confirmed a payment' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', sqlerrm; end $$;
+reset role;
+do $$ declare n int; b int; begin
+  select count(*) into n from support_tickets where kind = 'credit_order' and status = 'open';
+  select credits into b from carriers where usdot = 111111;
+  if n <> 1 or b <> 0 then raise exception 'FAIL: % open orders, balance %', n, b; end if;
+  raise notice 'PASS: one open order, balance untouched';
+end $$;
+
+\echo '=== 14. changing the pack replaces the order; the old amount cannot be confirmed ==='
+create temp table old_order as select id from support_tickets where kind = 'credit_order' and status = 'open';
+grant select on old_order to authenticated;
+set role authenticated;
+select * from request_credits('pack_500');
+reset role;
+-- Someone with the operator role confirms.
+delete from carrier_users where user_id = 'aa000000-0000-0000-0000-000000000002';
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000002';
+do $$ declare o uuid; begin
+  select id into o from old_order;
+  perform admin_confirm_payment(o, 'wire 1');
+  raise exception 'SECURITY FAIL: replaced order was confirmed' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', sqlerrm; end $$;
+
+\echo '=== 15. confirming needs a reference, adds the credits once, and counts as revenue ==='
+do $$ declare o uuid; r record; begin
+  select id into o from admin_tickets('open') where kind = 'credit_order' and pack_credits = 500 and amount_cents = 45000;
+  begin
+    perform admin_confirm_payment(o, '  ');
+    raise exception 'FAIL: no reference needed' using errcode = 'triggered_action_exception';
+  exception when triggered_action_exception then raise; when others then null; end;
+  select * into r from admin_confirm_payment(o, 'Bank wire ref 42');
+  if r.credited <> 500 or r.balance <> 500 then raise exception 'FAIL: % / %', r.credited, r.balance; end if;
+  begin
+    perform admin_confirm_payment(o, 'again');
+    raise exception 'FAIL: confirmed twice' using errcode = 'triggered_action_exception';
+  exception when triggered_action_exception then raise; when others then null; end;
+  if (select revenue_cents_30d from admin_overview()) < 45000 then raise exception 'FAIL: not counted as revenue'; end if;
+  raise notice 'PASS: 500 credits added once';
+end $$;
+reset role;
+
+\echo '=== 16. unverified carriers cannot order, and visitors cannot call either function ==='
+insert into auth.users (id,email) values ('aa000000-0000-0000-0000-000000000003','new@x.com');
+insert into profiles (id,role) values ('aa000000-0000-0000-0000-000000000003','carrier');
+insert into carrier_users (carrier_id,user_id,is_owner) values
+  ('cc000000-0000-0000-0000-000000000002','aa000000-0000-0000-0000-000000000003',true);
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000003';
+do $$ begin
+  perform request_credits('pack_100');
+  raise exception 'SECURITY FAIL: unverified carrier ordered' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', sqlerrm; end $$;
+reset role;
+do $$ begin
+  if has_function_privilege('anon', 'request_credits(text)', 'execute')
+     or has_function_privilege('anon', 'admin_confirm_payment(uuid,text)', 'execute')
+     or has_function_privilege('anon', 'admin_tickets(text)', 'execute') then
+    raise exception 'SECURITY FAIL: visitors can call it'; end if;
+  raise notice 'PASS: visitors cannot call them';
+end $$;

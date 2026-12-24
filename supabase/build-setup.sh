@@ -1,8 +1,8 @@
 #!/bin/bash
-# Joins the thirteen database files, in order, into supabase/setup-all.sql, so
+# Joins the eleven database files, in order, into supabase/setup-all.sql, so
 # setting up is one paste. Run after changing any of them; --check only compares.
 cd "$(dirname "$0")" || exit 1
-FILES="schema published-views security-fix admin-schema offer-details leads-extras
+FILES="schema admin-schema offer-details leads-extras
 marketplace-schema marketplace-carriers marketplace-billing marketplace-notifications
 marketplace-refunds marketplace-schedule admin-rebuild"
 build() {

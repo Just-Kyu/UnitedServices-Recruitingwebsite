@@ -1,6 +1,6 @@
 /* United Services — Available offers board (for drivers)
  *
- * Reads the public published_offers view from Supabase and renders each
+ * Reads the public offers table from Supabase and renders each
  * row as a card. Filters: equipment, hire count. No contact info ever
  * surfaces here — drivers route through the admin via apply.html.
  */
