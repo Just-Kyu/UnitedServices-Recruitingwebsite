@@ -38,6 +38,8 @@
 -- the only path in.
 -- ============================================================================
 
+-- Supabase already has this, in the "extensions" schema, which is why the
+-- functions that encrypt or hash look there as well as in public.
 create extension if not exists pgcrypto;
 
 -- ============================================================================
@@ -603,7 +605,7 @@ end $$;
 create or replace function public.set_my_cdl(
   p_number text, p_dob date, p_issue date, p_expiry date, p_state text
 ) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare v_driver uuid; v_key text := public.cdl_key();
 begin
   select id into v_driver from public.driver_profiles where user_id = auth.uid();
@@ -629,7 +631,7 @@ end $$;
 create or replace function public.get_driver_cdl(p_driver uuid)
 returns table (first_name text, last_name text, cdl_number text, dob date,
                issue_date date, expiry_date date, issue_state text)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare v_carrier uuid := public.my_carrier_id(); v_key text := public.cdl_key();
 begin
   if not public.is_admin() then
@@ -813,7 +815,7 @@ $$;
 -- A driver reading back their own licence data (to confirm what's on file).
 create or replace function public.get_my_cdl()
 returns table (cdl_number text, dob date, issue_date date, expiry_date date, issue_state text)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare v_driver uuid; v_key text := public.cdl_key();
 begin
   select id into v_driver from public.driver_profiles where user_id = auth.uid();
@@ -867,7 +869,8 @@ create policy profiles_self_insert on public.profiles for insert to authenticate
 drop policy if exists profiles_self_update on public.profiles;
 create policy profiles_self_update on public.profiles for update to authenticated
   using (id = auth.uid() or public.is_admin())
-  with check (public.is_admin() or role = public.my_role());        -- or self-promotes later
+  with check (public.is_admin()
+              or (id = auth.uid() and role = public.my_role()));    -- or self-promotes later
 
 -- ---- price lists (public reference data) ----------------------------------
 drop policy if exists price_read on public.price_table;
@@ -887,9 +890,9 @@ drop policy if exists carriers_own_read on public.carriers;
 create policy carriers_own_read on public.carriers for select to authenticated
   using (id = public.my_carrier_id() or public.is_admin());
 drop policy if exists carriers_own_update on public.carriers;
-create policy carriers_own_update on public.carriers for update to authenticated
-  using (id = public.my_carrier_id() or public.is_admin())
-  with check (id = public.my_carrier_id() or public.is_admin());
+-- No update policy for carriers, on purpose. The row holds their credits, their
+-- verified state and whether they are blocked; an own-row rule let a carrier
+-- write all three from the browser. Every change goes through a function.
 drop policy if exists carriers_admin_all on public.carriers;
 create policy carriers_admin_all on public.carriers for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
@@ -945,9 +948,8 @@ create policy disputes_admin on public.disputes for all to authenticated
 -- ---- support --------------------------------------------------------------
 -- A carrier blocked at signup by a duplicate USDOT is not logged in yet, so
 -- anon must be able to raise a ticket. They cannot read any back.
+-- Tickets are opened by functions only; an open insert is a spam box.
 drop policy if exists tickets_anon_insert on public.support_tickets;
-create policy tickets_anon_insert on public.support_tickets for insert to anon, authenticated
-  with check (true);
 drop policy if exists tickets_admin on public.support_tickets;
 create policy tickets_admin on public.support_tickets for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
@@ -969,8 +971,6 @@ grant select on public.driver_search to authenticated;
 grant select, insert, update on public.driver_profiles to authenticated;
 grant select on public.carriers, public.carrier_users, public.cdl_requests,
                 public.contact_unlocks, public.credit_ledger, public.disputes to authenticated;
-grant update on public.carriers to authenticated;
-grant insert on public.support_tickets to anon, authenticated;
 grant select on public.audit_log to authenticated;
 
 -- Postgres grants EXECUTE on every new function to PUBLIC, and PUBLIC is not

@@ -133,7 +133,7 @@ end $$;
 -- ---------------------------------------------------------------------------
 create or replace function public.issue_verification_code(p_carrier uuid)
 returns table (code text, send_to text, legal_name text)
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_email text;
   v_name  text;
@@ -168,7 +168,7 @@ end $$;
 -- ---------------------------------------------------------------------------
 create or replace function public.verify_carrier_code(p_code text)
 returns boolean
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_carrier uuid := public.my_carrier_id();
   v_row     record;

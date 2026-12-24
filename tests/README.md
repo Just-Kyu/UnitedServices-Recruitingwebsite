@@ -58,3 +58,20 @@ header are all refused.
 Postgres has no `pg_cron` or `pg_net`: load the schema, then
 `07-schedule-shim.sql`, then `marketplace-schedule.sql` without its two
 `create extension` lines, then the test.
+
+## Everything at once
+
+`end-to-end.js` goes through every function in turn — public forms, sign-up,
+codes, password reset, both portals, payments, refunds, the operator screens —
+with a real browser, the real server code and a real Postgres. Only Supabase
+Auth and its REST layer, Stripe, Resend and FMCSA are stand-ins
+(`local-stack.js`). Run it before anything that touches a page and the database
+together: the other browser tests use canned data, and passed for weeks while a
+missing column kept every portal page blank.
+
+```bash
+npm i --no-save pg @supabase/supabase-js@2
+PGHOST=/tmp PGPORT=5435 node tests/end-to-end.js   # any local Postgres 15+
+supabase/build-setup.sh --check                    # setup-all.sql is current
+```
+

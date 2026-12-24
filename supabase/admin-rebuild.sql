@@ -441,3 +441,50 @@ revoke execute on function
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
   public.admin_audit(int), public.reject_discriminatory_tags()
 from public, anon;
+
+-- ===========================================================================
+-- Who may write what: a short list, and nothing else
+-- ===========================================================================
+--
+-- Supabase grants anon and authenticated every privilege on every new table
+-- AND VIEW. Row-level security covers tables, but the views here run as their
+-- owner and skip it, and Postgres lets you write through a simple view. So
+-- anyone could delete leads through published_drivers, and any carrier could
+-- rewrite every driver through driver_search. Take it all away, then give back
+-- what the pages use. This file runs last so nothing can add to it afterwards.
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'driver_leads','company_leads','offers','drivers','published_offers','published_drivers',
+    'profiles','price_table','credit_packs','fmcsa_census','carriers','carrier_users',
+    'carrier_verifications','driver_profiles','driver_cdl','cdl_requests','contact_unlocks',
+    'credit_ledger','disputes','support_tickets','intro_claims','app_secrets','app_settings',
+    'audit_log','notifications','driver_search','my_cdl_requests']
+  loop
+    if to_regclass('public.' || t) is not null then
+      execute format('revoke all on public.%I from anon', t);
+      execute format('revoke insert, update, delete, truncate, references, trigger on public.%I from authenticated', t);
+    end if;
+  end loop;
+end $$;
+
+grant select on public.offers, public.drivers, public.published_offers, public.published_drivers,
+                public.price_table, public.credit_packs to anon;
+
+-- The public forms. Someone already signed in may use them too.
+grant insert on public.driver_leads, public.company_leads to anon, authenticated;
+drop policy if exists member_insert_driver_leads on public.driver_leads;
+create policy member_insert_driver_leads on public.driver_leads
+  for insert to authenticated with check (true);
+drop policy if exists member_insert_company_leads on public.company_leads;
+create policy member_insert_company_leads on public.company_leads
+  for insert to authenticated with check (true);
+
+-- Own rows, by the policies in marketplace-schema.sql.
+grant insert         on public.profiles        to authenticated;
+grant insert, update on public.driver_profiles to authenticated;
+
+-- Operators, by is_admin() above.
+grant insert, update, delete on public.offers, public.drivers              to authenticated;
+grant update, delete         on public.driver_leads, public.company_leads to authenticated;

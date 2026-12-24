@@ -1,5 +1,7 @@
 # Marketplace setup (Phase 1)
 
+> Follow `DEPLOY.md` to set the site up. This file explains how it works.
+
 Run these once, in order. Nothing here touches the live marketing site.
 
 ## 1. Run the schema
