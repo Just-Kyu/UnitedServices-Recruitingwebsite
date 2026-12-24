@@ -100,8 +100,20 @@ begin
   end if;
   if exists (select 1 from public.disputes d
               where d.unlock_id = p_unlock and d.status = 'open') then
-    return query select false, true, 'A claim on this is already with support.'::text,
-                        v_u.credits_spent, v_opens, v_closes; return;
+    return query select false, true,
+      ('Your claim is with support. Expect a response in 1-2 work days while we ' ||
+       'review your request and check the case.')::text,
+      v_u.credits_spent, v_opens, v_closes; return;
+  end if;
+  -- One decision per unlock. Without this a refused claim could simply be sent
+  -- again, and again, until someone said yes.
+  if exists (select 1 from public.disputes d
+               join public.carrier_users cu
+                 on cu.user_id = d.raised_by and cu.carrier_id = v_carrier
+              where d.unlock_id = p_unlock and d.status <> 'open') then
+    return query select false, false,
+      'Support reviewed this claim and did not approve it.'::text,
+      v_u.credits_spent, v_opens, v_closes; return;
   end if;
   if now() < v_opens then
     return query select false, false,
@@ -152,6 +164,11 @@ declare
   v_bal     int;
   v_driver  record;
 begin
+  -- Hold the row before reading it, so two clicks (or two tabs) cannot both
+  -- see an unrefunded unlock and both be paid.
+  perform 1 from public.contact_unlocks
+    where id = p_unlock and carrier_id = v_carrier for update;
+
   select * into v_e from public.refund_eligibility(p_unlock);
   if not v_e.can_claim then raise exception '%', v_e.reason; end if;
   if coalesce(btrim(p_detail), '') = '' then
@@ -168,7 +185,9 @@ begin
     perform public.audit('no_contact_claim_review', 'unlock', p_unlock,
       jsonb_build_object('why', v_e.reason, 'detail', btrim(p_detail)));
     return query select 0, (select credits from public.carriers where id = v_carrier),
-                        true, v_e.reason;
+                        true,
+                        ('Sent to support. Expect a response in 1-2 work days while we ' ||
+                         'review your request and check the case.')::text;
     return;
   end if;
 

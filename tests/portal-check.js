@@ -310,6 +310,11 @@ const CARRIER_DATA = {
     const onb = await page.getAttribute('#onboard', 'hidden');
     r.push({ ok: onb === null, msg: 'onboarding shown when no carrier account' });
 
+    let asked = null, tok = null;
+    await page.route('**/api/usdot', route => {
+      asked = route.request().postData(); tok = route.request().headers()['authorization'];
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"found":true}' });
+    });
     await page.fill('#o-usdot', '3747575');
     await page.click('#o-look');
     await page.waitForTimeout(500);
@@ -317,8 +322,45 @@ const CARRIER_DATA = {
     r.push({ ok: /KINGDOM MINDED ENTERPRISES LLC/.test(found), msg: 'census identity shown' });
     r.push({ ok: /j\*\*\*@e\*\*\*\.com/.test(found), msg: 'verification address masked, never full' });
     r.push({ ok: /This is us — register/.test(found), msg: 'register action offered' });
+    r.push({ ok: asked === '{"usdot":3747575}' && /^Bearer ./.test(tok || ''),
+             msg: 'FMCSA is asked live, with the number and the session only' });
     await page.screenshot({ path: 'carrier-onboarding.png', fullPage: true });
     return r;
+  });
+
+  // ───────── the number is not on file: say which of the two reasons it is ─────────
+  const NONE = JSON.parse(JSON.stringify(EMPTY));
+  NONE.rpc.lookup_usdot = [];
+  await run('USDOT not found vs FMCSA down', '/app/carrier.html', NONE, 'carrier', async (page) => {
+    const r = [];
+    await page.route('**/api/usdot', route =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '{"found":false}' }));
+    const look = async () => {
+      await page.fill('#o-usdot', '99');
+      await page.click('#o-look');
+      await page.waitForTimeout(400);
+      return page.textContent('#o-found');
+    };
+    r.push({ ok: /FMCSA has no carrier with USDOT 99/.test(await look()), msg: 'a wrong number is called wrong' });
+    await page.evaluate(() => { window.fetch = () => Promise.reject(new Error('network down')); });
+    const t = await look();
+    r.push({ ok: /could not reach FMCSA/.test(t) && !/has no carrier/.test(t),
+             msg: 'an outage is not blamed on the carrier' });
+    r.push({ ok: /Register anyway/.test(t), msg: 'and the phone route stays open' });
+    return r;
+  });
+
+  // ───────── the refund claim on a paid contact ─────────
+  const REF = JSON.parse(JSON.stringify(CARRIER_DATA));
+  REF.rpc.refund_eligibility = [{ can_claim: true, needs_review: true, credits: 60,
+    reason: 'You answered that you did contact this driver, so support will review this one.' }];
+  await run('refund claim that needs review', '/app/carrier.html', REF, 'carrier', async (page) => {
+    await page.click('.tab[data-panel="contacts"]');
+    await page.waitForTimeout(400);
+    const t = await page.textContent('#refund-u1');
+    await page.screenshot({ path: 'carrier-contacts.png', fullPage: true });
+    return [{ ok: /Claim 60 back/.test(t), msg: 'the claim is offered with the amount' },
+            { ok: /Expect a response in 1-2 work days/.test(t), msg: 'and says how long support takes' }];
   });
 
   await browser.close();

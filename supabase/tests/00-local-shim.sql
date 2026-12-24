@@ -24,3 +24,7 @@ alter default privileges in schema public
   grant all on tables    to anon, authenticated, service_role;
 alter default privileges in schema public
   grant all on sequences to anon, authenticated, service_role;
+-- Functions too: each new one is granted to anon and authenticated BY NAME, so
+-- "revoke ... from public" on its own removes nothing on the live project.
+alter default privileges in schema public
+  grant execute on functions to anon, authenticated, service_role;

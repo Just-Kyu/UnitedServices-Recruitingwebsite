@@ -27,6 +27,20 @@
     A.one('#portal').hidden = true;
   }
 
+  // Ask the Worker to fetch this carrier from FMCSA. Never rejects: if FMCSA is
+  // down, a copy we already hold still works, so the lookup goes ahead anyway.
+  // Resolves to false only when FMCSA could not be reached.
+  function syncCensus(usdot) {
+    return sb.auth.getSession().then(function (s) {
+      var tok = s.data && s.data.session && s.data.session.access_token;
+      return fetch('/api/usdot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ usdot: usdot })
+      });
+    }).then(function (r) { return r.ok; }).catch(function () { return false; });
+  }
+
   A.one('#f-usdot').addEventListener('submit', function (e) {
     e.preventDefault();
     var n = parseInt(String(A.one('#o-usdot').value).replace(/\D/g, ''), 10);
@@ -36,16 +50,24 @@
 
     A.busy(btn, true, 'Looking up');
     A.say('#usdot-msg', '');
-    A.rpc('lookup_usdot', { p_usdot: n }).then(function (rows) {
+    var reached = true;
+    syncCensus(n).then(function (ok) {
+      reached = ok;
+      return A.rpc('lookup_usdot', { p_usdot: n });
+    }).then(function (rows) {
       A.busy(btn, false);
       var f = rows && rows[0];
 
       if (!f) {
         A.one('#o-found').innerHTML =
           '<div class="card" style="margin-top:14px">' +
-          '<div class="note warn"><b>USDOT ' + A.esc(n) + ' is not in our copy of the FMCSA census.</b> ' +
-          'That usually means the number is mistyped, or the carrier is newer than our last sync. ' +
-          'You can still register and verify by phone.</div>' +
+          '<div class="note warn">' + (reached
+            ? '<b>FMCSA has no carrier with USDOT ' + A.esc(n) + '.</b> ' +
+              'Check the number. If it is right and brand new, you can still register ' +
+              'and verify by phone.'
+            : '<b>We could not reach FMCSA just now.</b> Try again in a minute — that is ' +
+              'where we find the address for your code. Or register now and verify by phone.') +
+          '</div>' +
           '<div class="btn-row"><button class="b" id="o-anyway">Register anyway</button></div></div>';
         A.one('#o-anyway').addEventListener('click', function () { register(n, this); });
         return;
@@ -525,7 +547,7 @@
 
       if (!e.can_claim) {
         // Only worth saying while the clock is still running.
-        if (e.reason && /can claim this back from|already with support/.test(e.reason)) {
+        if (e.reason && /can claim this back from|with support|Support reviewed/.test(e.reason)) {
           host.innerHTML = '<p class="hint">' + A.esc(e.reason) + '</p>';
         }
         return;
@@ -535,7 +557,8 @@
           '<b>Never heard back?</b> You can claim your ' + e.credits +
           ' credits back. You keep their details either way — we cannot un-share ' +
           'those — so this is about not paying for a dead end.' +
-          (e.needs_review ? '<br><i class="hint">' + A.esc(e.reason) + '</i>' : '') +
+          (e.needs_review ? '<br><i class="hint">' + A.esc(e.reason) +
+            ' Expect a response in 1-2 work days.</i>' : '') +
         '</div>' +
         '<div class="btn-row" style="gap:8px">' +
           '<input class="note-in" id="rwhy-' + u.id +

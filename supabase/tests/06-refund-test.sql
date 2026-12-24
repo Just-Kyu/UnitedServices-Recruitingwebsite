@@ -168,3 +168,31 @@ do $$ begin
 exception when triggered_action_exception then raise;
           when insufficient_privilege then raise notice 'PASS: settings denied';
           when others then raise notice 'PASS: blocked (%)', left(sqlerrm, 40); end $$;
+
+\echo '=== 16. a refund an operator approved cannot be claimed a second time ==='
+reset role;
+select id as d_ok from disputes where unlock_id = '11000000-0000-0000-0000-000000000004' \gset
+select id as d_no from disputes where unlock_id = '11000000-0000-0000-0000-000000000003' \gset
+set role authenticated; set test.uid = 'ad000000-0000-0000-0000-000000000001';
+select refunded from admin_resolve_dispute(:'d_ok', true, 'Checked the call log.');
+set test.uid = 'ca000000-0000-0000-0000-000000000001';
+do $$ begin
+  perform claim_no_contact_refund('11000000-0000-0000-0000-000000000004','once more');
+  raise exception 'SECURITY FAIL: approved refund was paid twice'
+    using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', left(sqlerrm, 40); end $$;
+
+\echo '=== 17. a refused claim stays refused ==='
+set test.uid = 'ad000000-0000-0000-0000-000000000001';
+select refunded from admin_resolve_dispute(:'d_no', false, 'Driver shows two calls from them.');
+set test.uid = 'ca000000-0000-0000-0000-000000000002';
+do $$ begin
+  perform claim_no_contact_refund('11000000-0000-0000-0000-000000000003','please');
+  raise exception 'SECURITY FAIL: a refused claim was accepted again'
+    using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: %', left(sqlerrm, 60); end $$;
+reset role;
+select unlock_id, sum(delta) as credits_back from credit_ledger
+ where delta > 0 and unlock_id is not null group by 1 having sum(delta) > 60;

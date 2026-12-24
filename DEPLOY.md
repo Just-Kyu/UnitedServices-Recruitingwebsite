@@ -191,8 +191,9 @@ npx wrangler secret put RESEND_API_KEY
 npx wrangler secret put CRON_SECRET             # any long random string
 ```
 
-The non-secret settings (`SUPABASE_URL`, `MAIL_FROM`, `SITE_URL`) are already
-in `wrangler.jsonc`.
+The non-secret settings (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `MAIL_FROM`,
+`SITE_URL`) are already in `wrangler.jsonc`. The anon key is public by design;
+if you ever change it in Supabase, change it there and in `public/js/config.js`.
 
 **Check:** `npx wrangler secret list` shows all five.
 
@@ -205,7 +206,8 @@ npx wrangler deploy
 ```
 
 This publishes the static site **and** the Worker in front of it. The cron
-trigger (`*/5 * * * *`, which drains the email outbox) is in
+trigger (`*/5 * * * *`, which releases drivers whose 48 hours ran out and
+sends queued email) is in
 `wrangler.jsonc` and goes live with the deploy.
 
 **Check:** `npx wrangler tail` in one terminal, then load the site. You
@@ -213,19 +215,27 @@ should see requests. Unknown URLs must return a real 404, not the homepage.
 
 ---
 
-## 8. FMCSA census data
+## 8. FMCSA lookups
 
-Carrier verification emails the address FMCSA has on file. That address
-comes from the bulk **Motor Carrier Census** file, not from the SAFER web
-page — SAFER does not expose email.
+Nothing to load. When a carrier enters a USDOT in their profile, the Worker
+asks FMCSA's own Company Census File for that one number and keeps a copy for
+a day. Sign-up never touches FMCSA. About 65% of carriers have an email on
+file; the rest go through the support path, where you call the SAFER phone
+number yourself and mark them verified in the operations console.
 
-Download the census CSV from FMCSA and load it into `public.fmcsa_census`
-(`usdot, legal_name, dba_name, email, phone, city, state, status,
-mcs150_date`). Roughly 65% of carriers have an email on file; the rest go
-through the support path, where you call the SAFER phone number yourself and
-mark them verified in the operations console.
+FMCSA limits how often an anonymous caller may ask. A free app token raises
+that limit: create one at <https://data.transportation.gov> (sign in →
+Developer Settings → App Tokens), then
 
-**Check:** `select count(*) from fmcsa_census;` → a few million.
+```bash
+npx wrangler secret put FMCSA_APP_TOKEN
+```
+
+It works without one, but a busy hour may show carriers "We could not reach
+FMCSA just now", so set it before you launch.
+
+**Check:** as a test carrier, enter a real USDOT. The company name should
+appear, with the email masked.
 
 ---
 
