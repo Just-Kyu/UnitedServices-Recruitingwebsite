@@ -74,25 +74,50 @@ function bearer(request) {
 const CENSUS_URL = 'https://data.transportation.gov/resource/az4n-8mr2.json';
 const CENSUS_FIELDS = 'dot_number,legal_name,dba_name,email_address,phone,' +
                       'phy_city,phy_state,status_code,mcs150_date';
+// The same agency's safety census. It has no status, leaves out inactive and
+// brand-new carriers and is refreshed monthly, so it is only the backup: the
+// main file goes through spells of refusing every caller with a 429.
+const BACKUP_URL = 'https://data.transportation.gov/resource/kjg3-diqy.json';
+const BACKUP_FIELDS = 'dot_number,legal_name,dba_name,email_address,telephone,' +
+                      'phy_city,phy_state,mcs150_date';
 const CENSUS_FRESH_MS = 24 * 60 * 60 * 1000;
 const CENSUS_STATUS = { A: 'Active', I: 'Inactive', P: 'Pending' };
+
+// The main file writes 20260303, the backup 03-MAR-26.
+function censusDate(v) {
+  let d = /^(\d{4})(\d{2})(\d{2})/.exec(v || '');
+  if (d) return `${d[1]}-${d[2]}-${d[3]}`;
+  d = /^(\d{2})-([A-Z]{3})-(\d{2})$/i.exec(v || '');
+  const m = d ? 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(d[2].toUpperCase()) / 3 : -1;
+  if (!Number.isInteger(m) || m < 0) return null;
+  const year = Number(d[3]) + (Number(d[3]) > new Date().getUTCFullYear() % 100 ? 1900 : 2000);
+  return `${year}-${String(m + 1).padStart(2, '0')}-${d[1]}`;
+}
 
 function censusRow(r) {
   const text = (v) => (String(v == null ? '' : v).trim() || null);
   const email = (text(r.email_address) || '').toLowerCase();
-  const d = /^(\d{4})(\d{2})(\d{2})/.exec(text(r.mcs150_date) || '');
   return {
     usdot: Number(r.dot_number),
     legal_name: text(r.legal_name),
     dba_name: text(r.dba_name),
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null,
-    phone: text(r.phone),
+    phone: text(r.phone || r.telephone),
     city: text(r.phy_city),
     state: text(r.phy_state),
     status: CENSUS_STATUS[text(r.status_code)] || text(r.status_code),
-    mcs150_date: d ? `${d[1]}-${d[2]}-${d[3]}` : null,
+    mcs150_date: censusDate(text(r.mcs150_date)),
     synced_at: new Date().toISOString()
   };
+}
+
+async function askFmcsa(env, url, fields, n, ms) {
+  const res = await fetch(`${url}?dot_number=${n}&$select=${fields}&$limit=1`, {
+    headers: env.FMCSA_APP_TOKEN ? { 'X-App-Token': env.FMCSA_APP_TOKEN } : {},
+    signal: AbortSignal.timeout(ms)
+  });
+  if (!res.ok) throw new Error(`FMCSA answered ${res.status}`);
+  return res.json();
 }
 
 async function usdot(request, env) {
@@ -120,19 +145,25 @@ async function usdot(request, env) {
   const kept = have.ok ? (await have.json())[0] : null;
   if (kept && Date.now() - Date.parse(kept.synced_at) < CENSUS_FRESH_MS) return json({ found: true });
 
+  // Both at once, so a refusal from the main file costs no extra waiting. With
+  // an older copy in hand the backup is not needed: that copy may be newer.
+  const main = askFmcsa(env, CENSUS_URL, CENSUS_FIELDS, n, 6000);
+  const backup = kept ? null
+    : askFmcsa(env, BACKUP_URL, BACKUP_FIELDS, n, 8000).catch((e) => {
+      console.log('backup census failed', e.message);
+      return [];
+    });
+
   let rows;
   try {
-    const res = await fetch(`${CENSUS_URL}?dot_number=${n}&$select=${CENSUS_FIELDS}&$limit=1`, {
-      headers: env.FMCSA_APP_TOKEN ? { 'X-App-Token': env.FMCSA_APP_TOKEN } : {},
-      signal: AbortSignal.timeout(8000)
-    });
-    if (!res.ok) throw new Error(`FMCSA answered ${res.status}`);
-    rows = await res.json();
+    rows = await main;
   } catch (e) {
     console.log('census lookup failed', e.message);
     // An older copy beats sending a real carrier away.
     if (kept) return json({ found: true, stale: true });
-    return json({ error: 'FMCSA is not answering right now' }, 503);
+    rows = await backup;
+    // Missing from the backup proves nothing, so this is not "found: false".
+    if (!rows.length) return json({ error: 'FMCSA is not answering right now' }, 503);
   }
   if (!rows.length) return json({ found: false });
 

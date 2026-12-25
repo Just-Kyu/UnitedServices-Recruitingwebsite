@@ -223,13 +223,17 @@ a day. Sign-up never touches FMCSA. About 65% of carriers have an email on
 file; the rest go through the support path, where you call the SAFER phone
 number yourself and mark them verified in the operations console.
 
+That file sometimes refuses everyone for a while ("too many requests"). When it
+does, the site asks FMCSA's safety census instead, which lists active carriers
+with the same email address and is refreshed about monthly.
+
 FMCSA limits how often an anonymous caller may ask. A free app token raises
 that limit: create one at <https://data.transportation.gov> (sign in →
 Developer Settings → App Tokens), then add it in Cloudflare as
 `FMCSA_APP_TOKEN`, the same way as step 6.
 
-It works without one, but a busy hour may show carriers "We could not reach
-FMCSA just now", so set it before you launch.
+It works without one. Set it if carriers report "We could not reach FMCSA just
+now".
 
 **Check:** as a test carrier, enter a real USDOT. The company name should
 appear, with the email masked.
