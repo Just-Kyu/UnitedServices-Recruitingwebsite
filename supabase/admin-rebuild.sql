@@ -504,7 +504,7 @@ begin
     'profiles','price_table','credit_packs','fmcsa_census','carriers','carrier_users',
     'carrier_verifications','driver_profiles','driver_cdl','cdl_requests','contact_unlocks',
     'credit_ledger','disputes','support_tickets','intro_claims','app_secrets','app_settings',
-    'audit_log','notifications','driver_search','my_cdl_requests']
+    'audit_log','notifications','account_settings','driver_search','my_cdl_requests']
   loop
     if to_regclass('public.' || t) is not null then
       execute format('revoke all on public.%I from anon', t);

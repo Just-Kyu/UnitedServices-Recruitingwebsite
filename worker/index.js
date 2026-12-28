@@ -505,9 +505,9 @@ ${who}${at} has asked to see your CDL details on United Services.
 ${p.verified ? 'This company is verified — we confirmed they control the contact address FMCSA holds for their USDOT number.'
              : 'This company is NOT verified. We could not confirm they control the contact address FMCSA holds for their USDOT number. It is your call whether to share anything with them.'}
 
-If you approve, they get your CDL number, date of birth, and the issue and
-expiry dates — enough to run an MVR and PSP check. They do NOT get your name,
-phone number or email. A carrier pays for those separately, and only after
+If you approve, they get your full name, CDL number, date of birth, and the
+issue and expiry dates — enough to run an MVR and PSP check. They do NOT get
+your phone number or email. A carrier pays for those separately, and only after
 their checks come back clean.
 
 Approve or decline:
@@ -515,6 +515,9 @@ ${link(env, '/app/driver.html#requests')}
 
 Nothing is shared until you tick the consent box and approve. You can revoke
 it later.
+
+Too many of these? Turn them off here:
+${link(env, '/app/driver.html#settings')}
 
 ${SIGNOFF}`
     };
@@ -526,16 +529,19 @@ ${SIGNOFF}`
       subject: ok ? 'A driver approved your CDL request' : 'A driver declined your CDL request',
       text:
 `${ok
-  ? `A driver has approved your request. Their CDL number, date of birth and licence dates are on your dashboard — enough to run MVR and PSP yourself.
+  ? `A driver has approved your request. Their full name, CDL number, date of birth and licence dates are on your dashboard — enough to run MVR and PSP yourself.
 
 Running those checks, and deciding what the results mean, is yours to do. We do not run them and we do not advise on them.
 
-If the driver clears your checks, you can then pay to reveal their name, phone number and email.`
+If the driver clears your checks, you can then pay to reveal their phone number and email.`
   : `A driver has declined your request. Nothing was shared and nothing was charged.
 
 Drivers decline for all sorts of reasons — most often they have already taken a job. ${p.carrier ? '' : ''}If your company is not yet verified, verifying it tends to help: drivers can see which companies we have confirmed.`}
 
 ${link(env, '/app/carrier.html#requests')}
+
+Choose which emails you get:
+${link(env, '/app/carrier.html#settings')}
 
 ${SIGNOFF}`
     };
@@ -547,7 +553,7 @@ ${SIGNOFF}`
       text:
 `${p.driver_name ? p.driver_name + ',' : 'Hello,'}
 
-${who}${at} has paid to receive your name, phone number and email address.
+${who}${at} has paid to receive your phone number and email address.
 They passed the checks you consented to, and they are expected to call you.
 
 ${PHONE_FIRST}
@@ -671,9 +677,48 @@ async function drainEndpoint(request, env) {
 
 /* ─────────────────── router ─────────────────── */
 
+/* ─────────────────── POST /api/alert-email ───────────────────
+ *
+ * Settings > Email. Someone wants their alerts at another address, so that
+ * address gets a code. Nothing is sent there until the code comes back. */
+async function alertEmail(request, env) {
+  if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+  if (need(env, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_KEY', 'RESEND_API_KEY', 'MAIL_FROM']))
+    return json({ error: 'Email is not set up yet. Please try again later.' }, 503);
+
+  const userToken = bearer(request);
+  if (!userToken) return json({ error: 'Sign in first' }, 401);
+  let me;
+  try { me = one(await pg(env, 'my_settings', {}, userToken)); }
+  catch (e) { return json({ error: e.message }, 401); }
+  if (!me) return json({ error: 'Sign in first' }, 401);
+
+  const body = await request.json().catch(() => ({}));
+  const email = String((body && body.email) || '').trim().toLowerCase();
+  let code;
+  try { code = await pg(env, 'issue_alert_code', { p_user: me.user_id, p_email: email }, env.SUPABASE_SERVICE_KEY); }
+  catch (e) { return json({ error: e.message }, 400); }
+
+  try {
+    await sendMail(env, email, `${code} is your United Services code`,
+`${code}
+
+Someone asked to receive their United Services Recruiting alerts at this
+address. To confirm, enter the code above on the Settings page. It expires in
+30 minutes.
+
+If this was not you, ignore this email. Nothing will be sent here.
+
+United Services Recruiting
+https://us-unitedservices.com`);
+  } catch (e) { return json({ error: 'We could not send the email. Please try again later.' }, 502); }
+  return json({ ok: true });
+}
+
 const ROUTES = {
   '/api/usdot': usdot,
   '/api/send-verification': sendVerification,
+  '/api/alert-email': alertEmail,
   '/api/checkout': checkout,
   '/api/stripe-webhook': stripeWebhook,
   '/api/drain-notifications': drainEndpoint

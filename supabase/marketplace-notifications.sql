@@ -56,6 +56,110 @@ alter table public.driver_profiles
   add column if not exists email_alerts boolean not null default true;
 
 -- ===========================================================================
+-- Settings: where alerts go, and which ones
+-- ===========================================================================
+--
+-- One row per account that changed something. No row means the defaults: alerts
+-- on, sent to the address they sign in with. Nobody reads or writes it
+-- directly, because alert_email is only ever an address its owner confirmed.
+create table if not exists public.account_settings (
+  user_id         uuid primary key references auth.users(id) on delete cascade,
+  email_alerts    boolean not null default true,   -- carriers; a driver's is on driver_profiles
+  alert_email     text,
+  pending_email   text,                            -- waiting for its code
+  code_hash       text,
+  code_expires_at timestamptz,
+  code_attempts   int not null default 0,
+  codes_sent      int not null default 0,          -- within the hour below
+  codes_since     timestamptz not null default now()
+);
+alter table public.account_settings enable row level security;
+revoke all on public.account_settings from anon, authenticated;
+
+create or replace function public.my_settings()
+returns table (user_id uuid, login_email text, alert_email text, sends_to text, email_alerts boolean)
+language sql stable security definer set search_path = public as $$
+  select u.id, u.email::text, s.alert_email,
+         coalesce(s.alert_email, d.email, u.email)::text,
+         coalesce(d.email_alerts, s.email_alerts, true)
+    from auth.users u
+    left join public.account_settings s on s.user_id = u.id
+    left join public.driver_profiles d on d.user_id = u.id
+   where u.id = auth.uid();
+$$;
+
+create or replace function public.set_email_alerts(p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'sign in first'; end if;
+  update public.driver_profiles set email_alerts = coalesce(p_on, true) where user_id = auth.uid();
+  if found then return; end if;
+  insert into public.account_settings (user_id, email_alerts) values (auth.uid(), coalesce(p_on, true))
+  on conflict (user_id) do update set email_alerts = excluded.email_alerts;
+end $$;
+
+-- Mints a code for a new alert address. service_role only: it returns the
+-- plaintext, and the site emails it to the address being connected.
+create or replace function public.issue_alert_code(p_user uuid, p_email text) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_code text; v_email text := lower(btrim(p_email)); v public.account_settings;
+begin
+  if v_email is null or length(v_email) > 254 or v_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then
+    raise exception 'that does not look like an email address';
+  end if;
+  insert into public.account_settings (user_id) values (p_user) on conflict (user_id) do nothing;
+  select * into v from public.account_settings where user_id = p_user for update;
+
+  -- Three an hour, so this cannot be used to send mail at a stranger.
+  if v.codes_since < now() - interval '1 hour' then v.codes_sent := 0; v.codes_since := now(); end if;
+  if v.codes_sent >= 3 then raise exception 'too many codes requested, try again in an hour'; end if;
+
+  v_code := lpad((('x' || encode(gen_random_bytes(4), 'hex'))::bit(32)::bigint % 1000000)::text, 6, '0');
+  update public.account_settings
+     set pending_email = v_email, code_hash = encode(digest(v_code, 'sha256'), 'hex'),
+         code_expires_at = now() + interval '30 minutes', code_attempts = 0,
+         codes_sent = v.codes_sent + 1, codes_since = v.codes_since
+   where user_id = p_user;
+  return v_code;
+end $$;
+
+-- False for a wrong code rather than an error: an error would undo the count.
+create or replace function public.confirm_alert_email(p_code text) returns boolean
+language plpgsql security definer set search_path = public, extensions as $$
+declare v public.account_settings;
+begin
+  select * into v from public.account_settings
+   where user_id = auth.uid() and pending_email is not null and code_expires_at > now() for update;
+  if not found then raise exception 'that code has expired, send a new one'; end if;
+  if v.code_attempts >= 5 then raise exception 'too many wrong codes, send a new one'; end if;
+  if v.code_hash <> encode(digest(coalesce(p_code, ''), 'sha256'), 'hex') then
+    update public.account_settings set code_attempts = code_attempts + 1 where user_id = v.user_id;
+    return false;
+  end if;
+  update public.account_settings
+     set alert_email = pending_email, pending_email = null, code_hash = null, code_expires_at = null
+   where user_id = v.user_id;
+  return true;
+end $$;
+
+create or replace function public.clear_alert_email() returns void
+language sql security definer set search_path = public as $$
+  update public.account_settings
+     set alert_email = null, pending_email = null, code_hash = null, code_expires_at = null
+   where user_id = auth.uid();
+$$;
+
+revoke execute on function
+  public.my_settings(), public.set_email_alerts(boolean), public.issue_alert_code(uuid, text),
+  public.confirm_alert_email(text), public.clear_alert_email()
+from public, anon, authenticated;
+grant execute on function
+  public.my_settings(), public.set_email_alerts(boolean),
+  public.confirm_alert_email(text), public.clear_alert_email()
+to authenticated;
+grant execute on function public.issue_alert_code(uuid, text) to service_role;
+
+-- ===========================================================================
 -- Enqueueing
 -- ===========================================================================
 
@@ -70,7 +174,10 @@ declare v int;
 begin
   insert into public.notifications
     (kind, recipient, to_email, ref_id, payload, send_after, quiet_if_active)
-  values (p_kind, p_recipient, p_email, p_ref, coalesce(p_payload, '{}'::jsonb),
+  values (p_kind, p_recipient,
+          -- The address they connected in Settings, when there is one.
+          coalesce((select s.alert_email from public.account_settings s where s.user_id = p_recipient), p_email),
+          p_ref, coalesce(p_payload, '{}'::jsonb),
           now() + p_delay, p_quiet)
   on conflict do nothing;
   get diagnostics v = row_count;
@@ -124,7 +231,9 @@ begin
     left join public.carrier_users cu on cu.carrier_id = c.id and cu.is_owner
     left join auth.users u on u.id = cu.user_id
    where c.id = new.carrier_id;
-  if v_to is null then return new; end if;
+  if v_to is null or not coalesce(
+       (select s.email_alerts from public.account_settings s where s.user_id = v_uid), true)
+  then return new; end if;
 
   perform public.notify_enqueue(
     'cdl_' || new.status, v_uid, v_to, new.id,

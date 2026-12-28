@@ -177,3 +177,70 @@ do $$ declare n int; begin
 exception when triggered_action_exception then raise;
           when insufficient_privilege then raise notice 'PASS: outbox table denied';
           when others then raise notice 'PASS: blocked (%)', sqlerrm; end $$;
+
+\echo '=== 19. settings: an address is only used once its owner confirms it ==='
+do $$ begin
+  perform issue_alert_code('d0000000-0000-0000-0000-000000000001', 'victim@evil.com');
+  raise exception 'SECURITY FAIL: a driver minted their own code' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: issue_alert_code denied'; end $$;
+do $$ begin
+  insert into account_settings (user_id, alert_email) values (auth.uid(), 'victim@evil.com');
+  raise exception 'SECURITY FAIL: alert address set without a code' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: account_settings denied'; end $$;
+reset role;
+delete from notifications;
+create temp table c as select issue_alert_code('d0000000-0000-0000-0000-000000000001', '  New@Mail.com ') as code;
+grant select on c to authenticated;
+set role authenticated; set test.uid = 'd0000000-0000-0000-0000-000000000001';
+do $$ declare v text; begin
+  select code into v from c;
+  if confirm_alert_email(case when v = '123456' then '654321' else '123456' end) then raise exception 'FAIL: wrong code accepted'; end if;
+  if (select sends_to from my_settings()) <> 'marcus@profile.com' then raise exception 'FAIL: address moved before it was confirmed'; end if;
+  if not confirm_alert_email(v) then raise exception 'FAIL: right code refused'; end if;
+  if (select sends_to from my_settings()) <> 'new@mail.com' then raise exception 'FAIL: address not used'; end if;
+  raise notice 'PASS: moved by the right code only';
+end $$;
+do $$ begin
+  perform confirm_alert_email((select code from c));
+  raise exception 'FAIL: a code worked twice' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when others then raise notice 'PASS: a code works once (%)', sqlerrm; end $$;
+reset role;
+do $$ begin
+  perform notify_enqueue('x', 'd0000000-0000-0000-0000-000000000001', 'marcus@profile.com', null, null);
+  if (select to_email from notifications where kind = 'x') <> 'new@mail.com' then raise exception 'FAIL: mail went to the old address'; end if;
+  raise notice 'PASS: alerts go to the connected address';
+end $$;
+
+\echo '=== 20. five wrong guesses burn a code, and three codes an hour is the limit ==='
+do $$ declare v text; ok boolean; begin
+  v := issue_alert_code('d0000000-0000-0000-0000-000000000001', 'other@mail.com');
+  for i in 1..5 loop perform confirm_alert_email('nope'); end loop;
+  begin ok := confirm_alert_email(v); exception when others then ok := false; end;
+  if ok then raise exception 'FAIL: guessing is not limited'; end if;
+  perform issue_alert_code('d0000000-0000-0000-0000-000000000001', 'other@mail.com');
+  begin perform issue_alert_code('d0000000-0000-0000-0000-000000000001', 'other@mail.com'); ok := true;
+  exception when others then ok := false; end;
+  if ok then raise exception 'FAIL: a fourth code within the hour'; end if;
+  raise notice 'PASS: guesses and codes are limited';
+end $$;
+
+\echo '=== 21. a carrier who switched answers off gets none, but is still asked about contact ==='
+delete from notifications;
+set role authenticated; set test.uid = 'ca000000-0000-0000-0000-000000000001';
+select set_email_alerts(false);
+reset role;
+update cdl_requests set status = 'declined' where status in ('pending', 'approved');
+insert into cdl_requests (id, carrier_id, driver_id, status) values ('11000000-0000-0000-0000-00000000000b',
+  'cc000000-0000-0000-0000-000000000001', 'dd000000-0000-0000-0000-000000000001', 'pending');
+update cdl_requests set status = 'approved' where id = '11000000-0000-0000-0000-00000000000b';
+delete from contact_unlocks;
+insert into contact_unlocks (carrier_id, driver_id, credits_spent, category, status) values
+  ('cc000000-0000-0000-0000-000000000001', 'dd000000-0000-0000-0000-000000000001', 60, 'company_driver', 'active');
+do $$ begin
+  if exists (select 1 from notifications where kind like 'cdl_approved%') then raise exception 'FAIL: answer emailed anyway'; end if;
+  if not exists (select 1 from notifications where kind = 'contact_prompt') then raise exception 'FAIL: the 48-hour question was lost'; end if;
+  raise notice 'PASS: only the optional email stops';
+end $$;

@@ -208,11 +208,18 @@
       .then(function (r) {
         if (r.error) { A.say('#profile-msg', A.clean(r.error), 'bad'); return; }
         me.email_alerts = on;
+        A.one('#s-alerts').checked = on;
         A.say('#profile-msg', on
           ? 'We will email you about new CDL requests.'
           : 'Email alerts off. You will still be told when a carrier pays for your details.',
           'ok');
       });
+  });
+
+  // The same switch lives in Settings. Keep the two in step.
+  document.addEventListener('usr:alerts', function (e) {
+    A.one('#p-alerts').checked = e.detail;
+    if (me) me.email_alerts = e.detail;
   });
 
   A.one('#p-publish').addEventListener('click', function () {
@@ -432,6 +439,7 @@
   A.guard('driver').then(function (ok) {
     if (!ok) return;
     A.bar('Driver');
+    A.settings('driver');
     A.tabs();
 
     chips('#p-equipment', EQUIPMENT, 'eq');

@@ -78,6 +78,8 @@ const DRIVER_DATA = {
   rpc: {
     get_my_cdl: [{ cdl_number: 'OH-D1234567', dob: '1988-04-12', issue_date: '2021-03-01',
                    expiry_date: '2029-03-01', issue_state: 'OH' }],
+    my_settings: [{ user_id: DRIVER_UID, login_email: 'test@example.com', alert_email: null, sends_to: 'john@example.com', email_alerts: true }],
+    set_email_alerts: null,
     touch_last_active: null
   }
 };
@@ -131,6 +133,7 @@ const CARRIER_DATA = {
     ]
   },
   rpc: {
+    my_settings: [{ user_id: CARRIER_UID, login_email: 'test@example.com', alert_email: 'dispatch@example.com', sends_to: 'dispatch@example.com', email_alerts: false }],
     category_supply: [
       { category: 'sap', label: 'SAP', credits: 30, available: 4 },
       { category: 'no_experience', label: 'No experience', credits: 30, available: 0 },
@@ -250,6 +253,14 @@ const CARRIER_DATA = {
     r.push({ ok: pip === '1', msg: `tab badge counts pending (${pip})` });
 
     await page.screenshot({ path: 'driver-requests.png', fullPage: true });
+
+    await page.click('.tab[data-panel="settings"]');
+    await page.waitForFunction(() => document.querySelector('#s-to').textContent);
+    r.push({ ok: await page.textContent('#s-to') === 'john@example.com' && await page.isChecked('#s-alerts') && await page.isHidden('#s-clear'),
+             msg: 'settings show where alerts go' });
+    await page.uncheck('#s-alerts');
+    await page.waitForFunction(() => /are off/.test(document.querySelector('#s-alerts-msg').textContent));
+    r.push({ ok: !(await page.isChecked('#p-alerts')), msg: 'and the box on the profile follows the one in settings' });
     return r;
   });
 
@@ -299,6 +310,11 @@ const CARRIER_DATA = {
     r.push({ ok: /left to answer|hours left/.test(con), msg: 'countdown shown' });
 
     await page.screenshot({ path: 'carrier-contacts.png', fullPage: true });
+
+    await page.click('.tab[data-panel="settings"]');
+    await page.waitForFunction(() => document.querySelector('#s-to').textContent);
+    r.push({ ok: await page.textContent('#s-to') === 'dispatch@example.com' && !(await page.isChecked('#s-alerts')) && await page.isVisible('#s-clear'),
+             msg: 'settings show the connected email and the saved choice' });
 
     await page.click('[data-panel="credits"]');
     await page.waitForTimeout(400);
