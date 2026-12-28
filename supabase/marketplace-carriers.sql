@@ -236,7 +236,7 @@ returns table (category text, label text, credits int, available bigint)
 language sql stable security definer set search_path = public as $$
   select p.category, p.label, p.credits,
          (select count(*) from public.driver_profiles d
-           where d.category = p.category
+           where p.category = any(d.categories)
              and d.is_published and not d.is_paused
              and d.last_active_at > now() - interval '60 days'
              and not public.driver_is_locked(d.id))

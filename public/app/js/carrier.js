@@ -11,11 +11,13 @@
   var A = window.USR, sb = A.sb;
 
   var EQUIPMENT = ['Dry Van', 'Reefer', 'Flatbed', 'Step Deck', 'Power Only',
-                   'Tanker', 'Car Hauler', 'Conestoga', 'Hotshot'];
+                   'Tanker', 'Car Hauler'];
   var ROUTES    = ['OTR', 'Regional', 'Local', 'Dedicated'];
 
   var carrier = null;
   var prices  = {};
+  var labels  = {};     // category -> its name
+  var COLOUR  = { company_driver: 'c-blue', lease: 'c-teal', owner_operator: 'c-coral' };
 
   function verified() { return carrier && carrier.status === 'verified'; }
   function money(c) { return '$' + (c / 100).toFixed(c % 100 ? 2 : 0); }
@@ -141,7 +143,7 @@
     if (!carrier || verified()) { host.innerHTML = ''; return; }
 
     host.innerHTML =
-      '<div class="card" style="border-color:rgba(251,191,36,.3)">' +
+      '<div class="card alert">' +
         '<div class="card-h"><div>' +
           '<h2>Confirm you are ' + A.esc(carrier.legal_name) + '</h2>' +
           '<p class="lede">You can browse and ask drivers for their CDL now. ' +
@@ -246,22 +248,22 @@
   function supply() {
     return A.rpc('category_supply').then(function (rows) {
       prices = {};
-      (rows || []).forEach(function (r) { prices[r.category] = r; });
+      (rows || []).forEach(function (r) { prices[r.category] = r; labels[r.category] = r.label; });
 
       A.one('#supply').innerHTML = (rows || []).map(function (r) {
-        var sap = r.category === 'sap_local';
-        return '<div class="pack' + (sap && r.available > 0 ? ' star' : '') + '">' +
+        var sap = r.category === 'sap';
+        return '<div class="pack ' + (COLOUR[r.category] || 'c-amber') + (sap && r.available > 0 ? ' star' : '') + '">' +
           '<div class="pc">' + A.esc(r.available) + '</div>' +
           '<div class="pp">' + A.esc(r.label || A.title(r.category)) + '</div>' +
           '<div class="pp" style="margin-top:6px;color:var(--fg-faint)">' +
-            A.esc(r.credits) + ' credits to reveal</div>' +
+            'from ' + A.esc(r.credits) + ' credits to reveal</div>' +
           (sap && r.available > 0 ? '<span class="ps tag ok">High demand</span>' : '') +
         '</div>';
       }).join('');
 
       var sel = '<option value="">Any</option>' + (rows || []).map(function (r) {
         return '<option value="' + A.esc(r.category) + '">' +
-               A.esc(r.label || A.title(r.category)) + ' · ' + r.credits + ' credits</option>';
+               A.esc(r.label || A.title(r.category)) + ' · from ' + r.credits + ' credits</option>';
       }).join('');
       A.one('#f-category').innerHTML = sel;
     });
@@ -278,7 +280,7 @@
     var eq  = A.one('#f-equipment').value;
     var rt  = A.one('#f-route').value;
 
-    if (cat) q = q.eq('category', cat);
+    if (cat) q = q.contains('categories', [cat]);
     if (st)  q = q.eq('state', st);
     if (exp) q = q.gte('years_exp', Number(exp));
     if (eq)  q = q.contains('equipment', [eq]);
@@ -309,23 +311,8 @@
 
   function dcard(d) {
     var p = prices[d.category] || {};
-    var bits = []
-      .concat(d.equipment || [])
-      .concat(d.routes || [])
-      .concat(d.endorsements || []);
-    var meta = bits.slice(0, 7).map(function (t) {
-      return '<span class="tag">' + A.esc(t) + '</span>';
-    }).join('');
 
-    return '<div class="dcard">' +
-      '<div class="top">' +
-        '<span class="exp">' + A.esc(d.years_exp == null ? '—' : d.years_exp) + ' yr</span>' +
-        '<span class="loc">' + A.esc([d.city, d.state].filter(Boolean).join(', ') || 'Location not given') + '</span>' +
-        (d.sap_status ? '<span class="tag ok">SAP</span>' : '') +
-        (d.cdl_class ? '<span class="tag">CDL-' + A.esc(d.cdl_class) + '</span>' : '') +
-        '<span class="pay">' + A.esc(d.desired_pay || '—') + '</span>' +
-      '</div>' +
-      (meta ? '<div class="meta">' + meta + '</div>' : '') +
+    return '<div class="dcard">' + A.driverTop(d, labels) +
       '<div class="foot">' +
         '<span class="seen">Active ' + A.esc(A.ago(d.last_active_at)) + '</span>' +
         (d.available_from ? '<span class="seen">· free from ' + A.esc(A.date(d.available_from)) + '</span>' : '') +
@@ -385,7 +372,7 @@
   function rcard(r, d) {
     var p = d ? (prices[d.category] || {}) : {};
     var who = d
-      ? A.esc((d.years_exp == null ? '—' : d.years_exp) + ' yr · ' +
+      ? A.esc(A.exp(d) + ' · ' +
               [d.city, d.state].filter(Boolean).join(', '))
       : 'This driver is no longer listed';
 

@@ -394,7 +394,8 @@ returns table (
 )
 language sql stable security definer set search_path = public as $$
   select d.id, d.created_at, d.last_active_at,
-         d.category, d.years_exp, d.city, d.state, d.sap_status,
+         nullif(array_to_string(d.categories, ', '), ''),
+         coalesce(round(d.exp_months / 12.0, 2), d.years_exp), d.city, d.state, d.sap_status,
          d.is_published, d.is_paused,
          exists (select 1 from public.driver_cdl k where k.driver_id = d.id),
          public.driver_is_locked(d.id),

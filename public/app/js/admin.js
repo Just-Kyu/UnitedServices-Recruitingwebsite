@@ -332,7 +332,7 @@
         return '<div class="qrow">' +
           '<div class="qmain">' +
             '<div class="qtitle">' + A.esc(d.id.slice(0, 8)) +
-              '<span class="tag">' + A.esc(A.title((d.category || 'no category').replace(/_/g, ' '))) + '</span>' +
+              '<span class="tag">' + A.esc(A.title(d.category || 'no category').replace(/\bSap\b/, 'SAP')) + '</span>' +
               (d.sap_status ? '<span class="tag warn">SAP</span>' : '') +
               (d.is_locked ? '<span class="tag">in contact</span>' : '') +
               (d.is_paused ? '<span class="tag">paused</span>'
@@ -340,7 +340,7 @@
             '</div>' +
             '<div class="qmeta">' +
               [[d.city, d.state].filter(Boolean).join(', ') || 'no location',
-               (d.years_exp == null ? 'experience not set' : d.years_exp + ' yrs'),
+               (d.years_exp == null ? 'experience not set' : A.exp(d)),
                d.has_cdl ? 'CDL on file' : 'no CDL yet',
                d.open_requests + ' pending request' + (d.open_requests === 1 ? '' : 's'),
                d.unlocks + ' paid reveal' + (d.unlocks === 1 ? '' : 's'),

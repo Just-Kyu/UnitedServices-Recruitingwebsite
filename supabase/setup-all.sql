@@ -239,11 +239,13 @@ create table if not exists public.price_table (
 );
 
 insert into public.price_table (category, label, credits, sort) values
-  ('sap_local',      'SAP / local / no experience',        30, 1),
-  ('company_driver', 'Company driver, 2yr+, clean MVR',    60, 2),
-  ('lease',          'Lease purchase',                     75, 3),
-  ('owner_operator', 'Owner operator',                    100, 4)
-on conflict (category) do nothing;
+  ('sap',            'SAP',                                30, 1),
+  ('no_experience',  'No experience',                      30, 2),
+  ('local',          'Local',                              30, 3),
+  ('company_driver', 'Company driver, 2yr+, clean MVR',    60, 4),
+  ('lease',          'Lease purchase',                     75, 5),
+  ('owner_operator', 'Owner operator',                    100, 6)
+on conflict (category) do update set sort = excluded.sort;   -- never the price
 
 create table if not exists public.credit_packs (
   id          text primary key,
@@ -372,6 +374,60 @@ create index if not exists driver_profiles_category_idx on public.driver_profile
 
 alter table public.driver_profiles add column if not exists first_name text;
 alter table public.driver_profiles add column if not exists last_name  text;
+
+alter table public.driver_profiles add column if not exists categories text[] not null default '{}';
+alter table public.driver_profiles add column if not exists exp_months int
+  check (exp_months between 0 and 720);
+alter table public.driver_profiles add column if not exists terms_version     text;
+alter table public.driver_profiles add column if not exists terms_accepted_at timestamptz;
+
+create or replace function public.driver_profile_rules() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.cdl_class := 'A';                      -- the only class we place
+
+  if new.exp_months is distinct from old.exp_months then
+    new.years_exp := trunc(new.exp_months / 12.0, 1);
+  elsif new.years_exp is distinct from old.years_exp then
+    new.exp_months := round(new.years_exp * 12);
+  end if;
+
+  if new.categories is not distinct from coalesce(old.categories, '{}')
+     and new.category is distinct from old.category then
+    new.categories := case when new.category is null then '{}' else array[new.category] end;
+  end if;
+  if new.sap_status then new.categories := new.categories || 'sap'::text; end if;
+  new.sap_status := 'sap' = any(new.categories);
+
+  select coalesce(array_agg(p.category order by p.sort), '{}'),
+         (array_agg(p.category order by p.credits desc, p.sort desc))[1]
+    into new.categories, new.category
+    from public.price_table p where p.category = any(new.categories);
+
+  new.terms_accepted_at := case
+    when new.terms_version is null then null
+    when new.terms_version is distinct from old.terms_version then now()
+    else old.terms_accepted_at end;
+  return new;
+end $$;
+
+drop trigger if exists driver_profile_rules on public.driver_profiles;
+create trigger driver_profile_rules before insert or update on public.driver_profiles
+  for each row execute function public.driver_profile_rules();
+
+update public.driver_profiles
+   set categories = array[case when category <> 'sap_local' then category
+                               when sap_status then 'sap' else 'local' end]
+ where categories = '{}' and category is not null;
+update public.driver_profiles set exp_months = round(years_exp * 12)
+ where exp_months is null and years_exp is not null;
+update public.driver_profiles
+   set cdl_class    = 'A',
+       equipment    = array_remove(array_remove(equipment, 'Conestoga'), 'Hotshot'),
+       endorsements = case when 'Hazmat' = any(endorsements) then array['Hazmat'] else '{}' end
+ where cdl_class is distinct from 'A' or equipment && array['Conestoga', 'Hotshot']
+    or not endorsements <@ array['Hazmat'];
+delete from public.price_table where category = 'sap_local';
 
 create table if not exists public.driver_cdl (
   driver_id    uuid primary key references public.driver_profiles(id) on delete cascade,
@@ -533,7 +589,9 @@ select
   d.desired_pay,
   d.available_from,
   d.last_active_at,
-  public.driver_is_locked(d.id) as in_contact
+  public.driver_is_locked(d.id) as in_contact,
+  d.categories,
+  d.exp_months
 from public.driver_profiles d
 where d.is_published
   and not d.is_paused
@@ -1190,7 +1248,7 @@ returns table (category text, label text, credits int, available bigint)
 language sql stable security definer set search_path = public as $$
   select p.category, p.label, p.credits,
          (select count(*) from public.driver_profiles d
-           where d.category = p.category
+           where p.category = any(d.categories)
              and d.is_published and not d.is_paused
              and d.last_active_at > now() - interval '60 days'
              and not public.driver_is_locked(d.id))
@@ -2267,7 +2325,8 @@ returns table (
 )
 language sql stable security definer set search_path = public as $$
   select d.id, d.created_at, d.last_active_at,
-         d.category, d.years_exp, d.city, d.state, d.sap_status,
+         nullif(array_to_string(d.categories, ', '), ''),
+         coalesce(round(d.exp_months / 12.0, 2), d.years_exp), d.city, d.state, d.sap_status,
          d.is_published, d.is_paused,
          exists (select 1 from public.driver_cdl k where k.driver_id = d.id),
          public.driver_is_locked(d.id),

@@ -5,30 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sign in — United Services</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0B111C">
 <meta name="color-scheme" content="dark">
+<script src="js/theme.js?v=1"></script>
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=15">
-<link rel="stylesheet" href="app.css?v=17">
-<style>
-  .auth-wrap { max-width: 440px; margin: 0 auto; padding: clamp(28px, 7vw, 64px) 20px 80px; }
-  .auth-logo { display: flex; align-items: center; gap: 11px; justify-content: center; margin-bottom: 30px; text-decoration: none; }
-  .auth-logo img { width: 34px; height: 34px; }
-  .auth-logo span { font-family: var(--font-display); font-weight: 800; font-size: 15px; line-height: 1.25; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; margin-bottom: 22px; }
-  .seg button { appearance: none; border: 0; background: none; color: var(--fg-dim); font: 600 13.5px/1 var(--font-body); padding: 11px; border-radius: 999px; cursor: pointer; }
-  .seg button[aria-selected="true"] { background: var(--fg); color: var(--ink); }
-  .role { display: grid; gap: 10px; margin-top: 8px; }
-  .role label { display: block; position: relative; cursor: pointer; }
-  .role input { position: absolute; opacity: 0; pointer-events: none; }
-  .role .box { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--ink-2); }
-  .role input:checked + .box { border-color: var(--fg); background: var(--surface-2); }
-  .role input:focus-visible + .box { outline: 2px solid var(--fg); outline-offset: 2px; }
-  .role .box b { display: block; font-size: 14.5px; font-family: var(--font-display); }
-  .role .box i { display: block; font-style: normal; color: var(--fg-dim); font-size: 12.5px; margin-top: 3px; line-height: 1.45; }
-  .alt { text-align: center; color: var(--fg-faint); font-size: 13px; margin-top: 22px; }
-  .alt a { color: var(--fg-dim); }
-</style>
+<link rel="stylesheet" href="app.css?v=18">
 </head>
 <body class="app" data-band="ink">
 
@@ -53,14 +38,14 @@
         <div class="role">
           <label>
             <input type="radio" name="role" value="driver" checked>
-            <div class="box">
+            <div class="box c-blue">
               <b>Driver</b>
               <i>Build a profile, control who sees your CDL, get contacted by carriers.</i>
             </div>
           </label>
           <label>
             <input type="radio" name="role" value="carrier">
-            <div class="box">
+            <div class="box c-coral">
               <b>Carrier</b>
               <i>Search drivers, run your own MVR and PSP checks, pay only for contact details.</i>
             </div>
@@ -116,7 +101,7 @@
 
   <p class="alt">
     Carriers: you'll confirm your USDOT after signing up.<br>
-    <a href="../index.html">Back to the main site</a>
+    <a href="../index.html">Back to the main site</a> · <a href="../terms.html">Terms</a> · <a href="../privacy.html">Privacy</a>
   </p>
 </div>
 
@@ -124,7 +109,7 @@
 <!-- First: the auth client in config.js reads a link's #fragment, then clears it. -->
 <script>window.USR_HASH = location.hash;</script>
 <script src="../js/config.js?v=15"></script>
-<script src="js/app.js?v=16"></script>
+<script src="js/app.js?v=17"></script>
 <script>
 (function () {
   'use strict';
