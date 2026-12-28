@@ -324,8 +324,32 @@ async function mailRun() {
 
   console.log('\n— Afterwards —');
   await step('driver withdraws permission; the licence can no longer be read', async () => { await drv.goto(S.BASE + '/app/driver'); await tab(drv, 'requests'); await drv.click('[data-revoke]'); await sees(drv, '#req-list', /revoked|withdr/); await car.goto(S.BASE + '/app/carrier'); await tab(car, 'requests'); await sees(car, '#req-list', /withdrew permission/); });
-  await step('a declined request is final', async () => { await car2.goto(S.BASE + '/app/carrier'); await sees(car2, '#results', /Dallas/); await car2.locator('.dcard', { hasText: 'Dallas' }).locator('[data-ask]').click(); await sees(car2, '#results', /requested/); await drv2.goto(S.BASE + '/app/driver'); await tab(drv2, 'requests'); await sees(drv2, '#req-list', /BETA/); await drv2.locator('.card', { hasText: 'BETA' }).locator('[data-decline]').click(); await sees(drv2, '#req-list', /declined/); await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'requests'); await sees(car2, '#req-list', /the driver declined/); });
-  await step('driver turns alerts off, and unpublishes', async () => { await tab(drv2, 'profile'); await drv2.uncheck('#p-alerts', { force: true }); await sees(drv2, '#profile-msg', /alerts off/); await drv2.click('#p-publish'); await sees(drv2, '#profile-msg', /hidden/); await car2.goto(S.BASE + '/app/carrier'); await car2.waitForTimeout(800); need(!/Dallas/.test(await car2.innerText('#results')), 'still listed'); });
+  await step('settings: a driver connects another email; wrong code refused; alerts then go there', async () => {
+    await drv2.goto(S.BASE + '/app/driver#settings'); await sees(drv2, '#s-to', /eve@d\.com/);
+    await drv2.click('#s-change'); await drv2.fill('#s-mail', 'not an email'); await drv2.click('#s-send'); await sees(drv2, '#s-mail-msg', /enter an email address/);
+    await drv2.fill('#s-mail', 'Eve.Alerts@d.com'); await drv2.click('#s-send'); await sees(drv2, '#s-mail-msg', /sent a code to eve\.alerts@d\.com/);
+    const m = lastMail('eve.alerts@d.com', /code/); need(m && !/eve@d\.com/.test(m.text), 'mail names the account: ' + JSON.stringify(m)); const code = m.subject.slice(0, 6);
+    await drv2.fill('#s-code', code === '000000' ? '111111' : '000000'); await drv2.click('#s-confirm'); await sees(drv2, '#s-mail-msg', /not right/);
+    need((await drv2.innerText('#s-to')) === 'eve@d.com', 'moved before it was confirmed');
+    await drv2.fill('#s-code', code); await drv2.click('#s-confirm'); await sees(drv2, '#s-mail-msg', /connected/); await sees(drv2, '#s-to', /eve\.alerts@d\.com/); await sees(drv2, '#s-login', /^eve@d\.com$/);
+    await S.sql(`select notify_enqueue('contact_unlocked', id, email, gen_random_uuid(), '{"carrier":"Test Co"}'::jsonb) from auth.users where email = 'eve@d.com'`); await mailRun();
+    need(lastMail('eve.alerts@d.com', /Test Co/) && !lastMail('eve@d.com', /Test Co/), 'the alert went to the wrong place');
+    await drv2.click('#s-clear'); await sees(drv2, '#s-mail-msg', /now go to eve@d\.com/);
+  });
+  await step('settings: change password; the old one stops working', async () => {
+    const go = async (o, n, n2) => { await drv2.fill('#s-old', o); await drv2.fill('#s-new', n); await drv2.fill('#s-new2', n2); await drv2.click('#s-pass-go'); };
+    await go('wrong-password', 'third-pass-333', 'third-pass-333'); await sees(drv2, '#s-pass-msg', /current password is not right/);
+    await go('brand-new-pass-2', 'third-pass-333', 'something-else-4'); await sees(drv2, '#s-pass-msg', /do not match/);
+    await go('brand-new-pass-2', 'third-pass-333', 'third-pass-333'); await sees(drv2, '#s-pass-msg', /password changed/);
+    const p = await person(); await signIn(p, 'eve@d.com', 'brand-new-pass-2'); await sees(p, '#a-msg', /wrong email or password/); await signIn(p, 'eve@d.com', 'third-pass-333'); await p.waitForURL('**/app/driver'); await p.context().close();
+    await drv2.reload(); await sees(drv2, '#s-login', /eve@d\.com/);
+  });
+  await step('settings: a carrier turns off answer emails', async () => {
+    await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'settings'); await sees(car2, '#s-to', /bo@beta\.com/); need(await car2.isHidden('#verify-banner'), 'banner on settings');
+    await car2.uncheck('#s-alerts'); await sees(car2, '#s-alerts-msg', /alerts are off/); await car2.reload(); await sees(car2, '#s-login', /bo@beta/); need(!(await car2.isChecked('#s-alerts')), 'not remembered');
+  });
+  await step('a declined request is final', async () => { await car2.goto(S.BASE + '/app/carrier'); await sees(car2, '#results', /Dallas/); await car2.locator('.dcard', { hasText: 'Dallas' }).locator('[data-ask]').click(); await sees(car2, '#results', /requested/); await drv2.goto(S.BASE + '/app/driver'); await tab(drv2, 'requests'); await sees(drv2, '#req-list', /BETA/); await drv2.locator('.card', { hasText: 'BETA' }).locator('[data-decline]').click(); await sees(drv2, '#req-list', /declined/); await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'requests'); await sees(car2, '#req-list', /the driver declined/); await mailRun(); need(!lastMail('bo@beta.com', /declined your CDL/), 'answer emailed although switched off'); });
+  await step('driver turns alerts off, and unpublishes', async () => { await tab(drv2, 'profile'); await drv2.uncheck('#p-alerts', { force: true }); await sees(drv2, '#profile-msg', /alerts off/); need(!(await drv2.isChecked('#s-alerts')), 'settings disagrees'); await drv2.click('#p-publish'); await sees(drv2, '#profile-msg', /hidden/); await car2.goto(S.BASE + '/app/carrier'); await car2.waitForTimeout(800); need(!/Dallas/.test(await car2.innerText('#results')), 'still listed'); });
   await step('a Stripe refund takes the credits back', async () => { const b = await credits(1111); await hook('charge.refunded', { payment_intent: 'pi_2' }); need(await credits(1111) === Math.max(0, b - 200), `${b} -> ${await credits(1111)}`); });
   await step('signed-in users cannot read leads, other people\'s rows, secrets or the FMCSA emails', async () => {
     const r = await car.evaluate(async () => { const o = {}; for (const t of ['driver_leads', 'company_leads', 'driver_profiles', 'driver_cdl', 'app_secrets', 'fmcsa_census', 'notifications', 'audit_log', 'support_tickets', 'carrier_verifications']) { const x = await window.USR.sb.from(t).select('*'); o[t] = (x.data || []).length; } o.carriers = (await window.USR.sb.from('carriers').select('*')).data.length;

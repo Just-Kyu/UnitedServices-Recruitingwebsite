@@ -206,6 +206,8 @@
       function show(id, push) {
         tabs.forEach(function (t) {
           t.setAttribute('aria-selected', t.dataset.panel === id ? 'true' : 'false');
+          // On a phone the strip is wider than the screen.
+          if (t.dataset.panel === id) t.parentNode.scrollLeft = t.offsetLeft - (t.parentNode.clientWidth - t.offsetWidth) / 2;
         });
         A.all('.panel').forEach(function (p) { p.classList.toggle('is-on', p.id === 'panel-' + id); });
         if (push) history.replaceState(null, '', '#' + id);
@@ -214,9 +216,12 @@
       tabs.forEach(function (t) {
         t.addEventListener('click', function () { show(t.dataset.panel, true); });
       });
-      var want = location.hash.replace('#', '');
-      var valid = tabs.some(function (t) { return t.dataset.panel === want; });
-      show(valid ? want : (tabs[0] && tabs[0].dataset.panel), false);
+      function asked() {
+        var want = location.hash.replace('#', '');
+        return tabs.some(function (t) { return t.dataset.panel === want; }) ? want : null;
+      }
+      show(asked() || (tabs[0] && tabs[0].dataset.panel), false);
+      window.addEventListener('hashchange', function () { if (asked()) show(asked(), false); });
       return show;
     },
 

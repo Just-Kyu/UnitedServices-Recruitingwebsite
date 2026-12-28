@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=15">
-<link rel="stylesheet" href="app.css?v=25">
+<link rel="stylesheet" href="app.css?v=26">
 </head>
 <body class="app" data-band="ink">
 
@@ -30,6 +30,7 @@
   <button class="tab" role="tab" data-panel="profile"  aria-selected="true">My profile</button>
   <button class="tab" role="tab" data-panel="cdl"      aria-selected="false">My CDL</button>
   <button class="tab" role="tab" data-panel="requests" aria-selected="false">Requests</button>
+  <button class="tab" role="tab" data-panel="settings" aria-selected="false">Settings</button>
 </nav>
 
 <main class="wrap">
@@ -251,6 +252,9 @@
     <div id="req-list"><div class="empty"><span class="spin"></span></div></div>
   </section>
 
+  <!-- ─────────────────────────── SETTINGS (js/settings.js) ─────────────────────────── -->
+  <section class="panel narrow" id="panel-settings" role="tabpanel"></section>
+
 </main>
 
 <footer class="foot-links">
@@ -261,7 +265,8 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="../js/config.js?v=15"></script>
-<script src="js/app.js?v=19"></script>
-<script src="js/driver.js?v=19"></script>
+<script src="js/app.js?v=20"></script>
+<script src="js/settings.js?v=1"></script>
+<script src="js/driver.js?v=20"></script>
 </body>
 </html>

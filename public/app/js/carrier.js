@@ -816,6 +816,7 @@
       search();
     });
 
+    A.settings('carrier');
     A.tabs();
 
     return reload().then(function () {

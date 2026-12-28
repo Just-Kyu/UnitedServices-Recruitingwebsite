@@ -1,0 +1,201 @@
+/* United Services marketplace — the Settings tab, the same for drivers and
+ * carriers: alerts on or off, the address they go to, and the password.
+ *
+ * The page never decides what is allowed. Alert addresses are confirmed with a
+ * code the server mints, and the password change is made by Supabase. */
+(function () {
+  'use strict';
+  var A = window.USR, sb = A.sb, now = null, wait = null, loaded = false;
+
+  var WHAT = {
+    driver: ['Email me when a carrier asks for my CDL details',
+      'Only if you have been away and would miss it. When a carrier pays for your contact details, we always tell you.'],
+    carrier: ['Email me when a driver answers my CDL request',
+      'We always ask whether you reached a driver you paid for, because your answer keeps other carriers away from them.']
+  };
+
+  function html(role) {
+    return '<div class="card">' +
+        '<h2>Notifications</h2>' +
+        '<label class="check box"><input type="checkbox" id="s-alerts">' +
+          '<span>' + WHAT[role][0] + '<i class="hint">' + WHAT[role][1] + '</i></span></label>' +
+        '<div id="s-alerts-msg" role="status"></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<h2>Email</h2>' +
+        '<dl class="pairs">' +
+          '<div><dt>You sign in with</dt><dd id="s-login"></dd></div>' +
+          '<div><dt>Alerts go to</dt><dd id="s-to"></dd></div>' +
+        '</dl>' +
+        '<form id="f-mail" hidden novalidate>' +
+          '<label class="field"><span>Send my alerts to</span>' +
+            '<input type="email" id="s-mail" autocomplete="email" placeholder="you@company.com"></label>' +
+          '<div class="btn-row"><button class="b" id="s-send" type="submit">Email me a code</button>' +
+            '<button class="b ghost" id="s-cancel" type="button">Cancel</button></div>' +
+        '</form>' +
+        '<form id="f-mailcode" hidden novalidate>' +
+          '<label class="field"><span>Code from the email</span>' +
+            '<input id="s-code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"></label>' +
+          '<div class="btn-row"><button class="b" id="s-confirm" type="submit">Confirm</button>' +
+            '<button class="b ghost" id="s-again" type="button">Use a different email</button></div>' +
+        '</form>' +
+        '<div id="s-mail-msg" role="status"></div>' +
+        '<div class="btn-row" id="s-mail-row">' +
+          '<button class="b ghost" id="s-change" type="button">Connect another email</button>' +
+          '<button class="b ghost" id="s-clear" type="button" hidden>Disconnect it</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<h2>Change password</h2>' +
+        '<form id="f-pass" novalidate>' +
+          '<input type="email" id="s-user" autocomplete="username" hidden>' +
+          '<label class="field"><span>Current password</span>' +
+            '<input type="password" id="s-old" autocomplete="current-password"></label>' +
+          '<div class="row c2">' +
+            '<label class="field"><span>New password</span>' +
+              '<input type="password" id="s-new" autocomplete="new-password" placeholder="At least 8 characters"></label>' +
+            '<label class="field"><span>New password again</span>' +
+              '<input type="password" id="s-new2" autocomplete="new-password"></label>' +
+          '</div>' +
+          '<div id="s-pass-msg" role="status"></div>' +
+          '<div class="btn-row"><button class="b" id="s-pass-go" type="submit">Change password</button></div>' +
+          '<p class="hint">Forgot it? Sign out, then choose “Forgot your password?” on the sign-in page.</p>' +
+        '</form>' +
+      '</div>';
+  }
+
+  function mail(step) {           // 'show' | 'ask' | 'code'
+    A.one('#f-mail').hidden = step !== 'ask';
+    A.one('#f-mailcode').hidden = step !== 'code';
+    A.one('#s-mail-row').hidden = step !== 'show';
+  }
+
+  function paint() {
+    A.one('#s-alerts').checked = now.email_alerts;
+    A.one('#s-login').textContent = A.one('#s-user').value = now.login_email;
+    A.one('#s-to').textContent = now.sends_to;
+    A.one('#s-clear').hidden = !now.alert_email;
+    A.one('#s-change').textContent = now.alert_email ? 'Use another email' : 'Connect another email';
+  }
+
+  function load() {
+    return A.rpc('my_settings').then(function (r) {
+      now = Array.isArray(r) ? r[0] : r;
+      if (!now) throw new Error('Sign in again to see your settings.');
+      paint();
+    });
+  }
+
+  function alerts() {
+    var box = this, on = box.checked;
+    box.disabled = true;
+    A.rpc('set_email_alerts', { p_on: on }).then(function () {
+      now.email_alerts = on;
+      document.dispatchEvent(new CustomEvent('usr:alerts', { detail: on }));
+      A.say('#s-alerts-msg', on ? 'Email alerts are on.' : 'Email alerts are off.', 'ok');
+    }).catch(function (e) {
+      box.checked = !on;
+      A.say('#s-alerts-msg', A.clean(e), 'bad');
+    }).then(function () { box.disabled = false; });
+  }
+
+  function sendCode(e) {
+    e.preventDefault();
+    var btn = A.one('#s-send'), to = A.one('#s-mail').value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { A.say('#s-mail-msg', 'Enter an email address.', 'warn'); return; }
+    if (to === now.sends_to.toLowerCase()) { A.say('#s-mail-msg', 'Your alerts already go there.', 'warn'); return; }
+    A.busy(btn, true);
+    A.say('#s-mail-msg', '');
+    sb.auth.getSession().then(function (r) {
+      return fetch('/api/alert-email', { method: 'POST', body: JSON.stringify({ email: to }),
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token } });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        if (!r.ok) throw new Error(b.error || 'We could not send the email. Please try again later.');
+      });
+    }).then(function () {
+      wait = to;
+      A.one('#s-code').value = '';
+      mail('code');
+      A.say('#s-mail-msg', 'We sent a code to ' + to + '. Your alerts move there once you enter it.');
+      A.one('#s-code').focus();
+    }).catch(function (err) { A.say('#s-mail-msg', A.clean(err), 'bad'); })
+      .then(function () { A.busy(btn, false); });
+  }
+
+  function confirmCode(e) {
+    e.preventDefault();
+    var btn = A.one('#s-confirm'), code = A.one('#s-code').value.replace(/\D/g, '');
+    if (code.length !== 6) { A.say('#s-mail-msg', 'Enter the 6-digit code from the email.', 'warn'); return; }
+    A.busy(btn, true);
+    A.rpc('confirm_alert_email', { p_code: code }).then(function (ok) {
+      if (!ok) { A.say('#s-mail-msg', 'That code is not right. Check the email and try again.', 'bad'); return null; }
+      return load().then(function () {
+        mail('show');
+        A.say('#s-mail-msg', 'Connected. Your alerts now go to ' + wait + '.', 'ok');
+      });
+    }).catch(function (err) { A.say('#s-mail-msg', A.clean(err), 'bad'); })
+      .then(function () { A.busy(btn, false); });
+  }
+
+  function clear() {
+    var btn = this;
+    A.busy(btn, true);
+    A.rpc('clear_alert_email').then(load).then(function () {
+      A.say('#s-mail-msg', 'Disconnected. Your alerts now go to ' + now.sends_to + '.', 'ok');
+    }).catch(function (err) { A.say('#s-mail-msg', A.clean(err), 'bad'); })
+      .then(function () { A.busy(btn, false); paint(); });
+  }
+
+  function password(e) {
+    e.preventDefault();
+    var btn = A.one('#s-pass-go'), old = A.one('#s-old').value, a = A.one('#s-new').value, b = A.one('#s-new2').value;
+    var bad = !old ? 'Enter your current password.'
+            : a.length < 8 ? 'Choose a new password of at least 8 characters.'
+            : a !== b ? 'The two new passwords do not match.'
+            : a === old ? 'The new password is the same as the current one.' : '';
+    if (bad) { A.say('#s-pass-msg', bad, 'warn'); return; }
+    A.busy(btn, true);
+    A.say('#s-pass-msg', '');
+    // Signing in again is the check: an unlocked phone is not enough to change it.
+    sb.auth.signInWithPassword({ email: now.login_email, password: old }).then(function (r) {
+      if (r.error) {
+        throw r.error.code === 'invalid_credentials' || /invalid login/i.test(r.error.message)
+          ? new Error('Your current password is not right.') : r.error;
+      }
+      return sb.auth.updateUser({ password: a, current_password: old });
+    }).then(function (r) {
+      if (r.error) throw r.error;
+      A.one('#f-pass').reset();
+      A.one('#s-user').value = now.login_email;
+      // Whoever else is signed in with the old password should not stay in.
+      return sb.auth.signOut({ scope: 'others' }).then(function (o) { return !o.error; }, function () { return false; });
+    }).then(function (others) {
+      A.say('#s-pass-msg', 'Password changed.' + (others ? ' Your other devices have been signed out.' : ''), 'ok');
+    }).catch(function (err) { A.say('#s-pass-msg', A.clean(err), 'bad'); })
+      .then(function () { A.busy(btn, false); });
+  }
+
+  // Called by both portals before A.tabs(), so #settings opens on it directly.
+  A.settings = function (role) {
+    A.one('#panel-settings').innerHTML = html(role);
+    A.one('#s-alerts').addEventListener('change', alerts);
+    A.one('#s-change').addEventListener('click', function () {
+      A.say('#s-mail-msg', ''); A.one('#s-mail').value = ''; mail('ask'); A.one('#s-mail').focus();
+    });
+    A.one('#s-cancel').addEventListener('click', function () { A.say('#s-mail-msg', ''); mail('show'); });
+    A.one('#s-again').addEventListener('click', function () { A.say('#s-mail-msg', ''); mail('ask'); });
+    A.one('#s-clear').addEventListener('click', clear);
+    A.one('#f-mail').addEventListener('submit', sendCode);
+    A.one('#f-mailcode').addEventListener('submit', confirmCode);
+    A.one('#f-pass').addEventListener('submit', password);
+
+    document.addEventListener('usr:tab', function (e) {
+      if (e.detail !== 'settings' || loaded) return;
+      loaded = true;
+      load().catch(function (err) { loaded = false; A.say('#s-alerts-msg', A.clean(err), 'bad'); });
+    });
+  };
+})();
