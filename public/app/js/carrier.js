@@ -299,7 +299,7 @@
         return;
       }
       host.innerHTML = '<p class="hint" style="margin:0 0 12px">' + rows.length +
-        (rows.length === 1 ? ' driver' : ' drivers') + ' match. ' + (verified() ? '' : 'Names appear ' +
+        (rows.length === 1 ? ' driver' : ' drivers') + ' match. ' + (verified() ? '' : 'First names appear ' +
         'once your company is confirmed. ') + 'Phone numbers and emails stay hidden until you ' +
         'have checked the driver and paid.</p>' + rows.map(dcard).join('');
       A.all('[data-ask]').forEach(function (b) { b.addEventListener('click', askCdl); });

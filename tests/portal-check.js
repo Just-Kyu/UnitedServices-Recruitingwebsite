@@ -88,7 +88,7 @@ const CARRIER_DATA = {
     carriers: [{ id: 'cccc', usdot: 111111, legal_name: 'CARRIER A LLC', dba_name: null,
                  city: 'Columbus', state: 'OH', status: 'verified', credits: 140, is_blocked: false }],
     driver_search: [
-      { id: 'd1', first_name: 'John', last_name: 'Driver', city: 'Columbus', state: 'OH', years_exp: 3, cdl_class: 'A',
+      { id: 'd1', first_name: 'John', last_name: 'D.', city: 'Columbus', state: 'OH', years_exp: 3, cdl_class: 'A',
         equipment: ['Dry Van', 'Reefer'], routes: ['OTR'], endorsements: ['Hazmat'],
         category: 'company_driver', sap_status: false, desired_pay: '$0.65/mi',
         available_from: '2027-01-15', last_active_at: new Date(Date.now() - 2 * 36e5).toISOString(),
@@ -197,7 +197,7 @@ const CARRIER_DATA = {
     r.push({ ok: cats.join() === 'sap,local,company_driver', msg: `several categories, and the SAP box ticks the SAP one (${cats.join(', ')})` });
 
     const preview = await page.textContent('#preview');
-    r.push({ ok: /3 yr 2 mo/.test(preview) && /SAP/.test(preview) && /John Driver/.test(preview) && !/0100|john@/.test(preview),
+    r.push({ ok: /3 yr 2 mo/.test(preview) && /SAP/.test(preview) && /John D\./.test(preview) && !/John Driver|0100|john@/.test(preview),
              msg: 'preview follows the form: name shown, phone and email not' });
 
     const body = await page.textContent('#f-profile');
@@ -264,7 +264,7 @@ const CARRIER_DATA = {
     r.push({ ok: /1 yr 6 mo/.test(results), msg: 'experience shown in years and months' });
     r.push({ ok: /In contact with another carrier/.test(results),
              msg: 'locked driver shows no Request button' });
-    r.push({ ok: /John Driver/.test(results) && !/555-0100|john@example/.test(results),
+    r.push({ ok: /John D\./.test(results) && !/John Driver|555-0100|john@example/.test(results),
              msg: 'a confirmed company sees the name, and no phone or email' });
 
     const bal = await page.textContent('#bal-n');

@@ -593,7 +593,7 @@ select
   d.categories,
   d.exp_months,
   case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.first_name end as first_name,
-  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.last_name  end as last_name
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then upper(left(nullif(btrim(d.last_name), ''), 1)) || '.' end as last_name
 from public.driver_profiles d
 cross join (select exists (select 1 from public.carriers c
                             where c.id = public.my_carrier_id() and c.status = 'verified') as shown) n
