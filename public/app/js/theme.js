@@ -1,8 +1,8 @@
 /* Day and night. Loaded in <head> so the page never flashes the wrong one.
  * Black unless the person chooses day, and then it remembers the choice.
  *
- * The switch is a small sky: a moon among stars that rolls across and becomes
- * a sun over clouds. The movement is all in app.css, driven by data-theme. */
+ * The switch is a small sky: a white moon among stars that rolls across and
+ * becomes a black sun by the clouds. The movement is all in app.css, driven by data-theme. */
 (function () {
   'use strict';
   var KEY = 'usr-theme', root = document.documentElement;
@@ -46,6 +46,11 @@
       return '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + c[2] + '"/>';
     }).join('');
   }
+  // Black outline first, white on top, so the round parts join into one shape.
+  function cloud(parts, x, y, w, h) {
+    var shape = dots(parts) + '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '"/>';
+    return '<g stroke="#000" stroke-width="2.2">' + shape + '</g><g>' + shape + '</g>';
+  }
   function svg(cls, w, h, inner) {
     return '<svg class="' + cls + '" viewBox="0 0 ' + w + ' ' + h + '">' + inner + '</svg>';
   }
@@ -56,13 +61,14 @@
         '<g>' + star(54, 19.5, 3) + star(58.5, 5.5, 1.9) + star(42.5, 24, 2) + '</g>' +
         dots([[44, 15.5, .55], [52, 12, .5], [60, 13, .6], [66, 10.5, .5], [58.5, 26, .55], [34.5, 21, .5],
               [49, 27.5, .5], [35.5, 5, .5], [65.5, 16.5, .45], [48.5, 22, .4]])) +
-      svg('clouds', 72, 32,
-        '<g opacity=".55">' + dots([[2, 24, 7], [13, 24, 6], [23, 27, 6], [34, 27, 5], [44, 31, 6], [56, 33, 6]]) + '</g>' +
-        dots([[0, 31, 7], [10, 31, 6], [20, 33, 6.5], [31, 33, 5], [41, 36, 6], [53, 37, 6]])) +
       '<span class="orb">' +
         svg('moon', 28, 28, dots([[6, 8.5, 2.5], [10.8, 8.2, 1.1], [20.4, 5.4, 1.3], [23, 15.6, 2.4],
           [16.2, 21.6, 2.7], [12.4, 17.8, 1.1], [8.4, 21.2, 1.7], [18, 15, .8]])) +
+        svg('rays', 28, 28, '<path d="M14 1.6v2.8M14 23.6v2.8M1.6 14h2.8M23.6 14h2.8' +
+          'M5.2 5.2l2 2M20.8 20.8l2 2M22.8 5.2l-2 2M7.2 20.8l-2 2"/>') +
       '</span>' +
+      svg('clouds', 72, 32, cloud([[13, 22, 4], [18.5, 19, 5.5], [25, 21.5, 4.5]], 13, 21, 12, 5) +
+        cloud([[31, 10.9, 2.5], [34.5, 9.2, 3.4], [38.2, 10.8, 2.6]], 31, 10, 7.2, 3.4)) +
     '</span>';
 
   apply();

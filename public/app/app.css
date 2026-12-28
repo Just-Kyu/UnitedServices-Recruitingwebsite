@@ -82,7 +82,8 @@ h3 { font-size: 15px; font-weight: 700; line-height: 1.35; }
 .app-bar .who { color: var(--fg-dim); font-size: 13px; display: flex; align-items: center; gap: 10px; min-width: 0; }
 .app-bar .who b { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Day and night switch: the one place in the portals with colour of its own. */
+/* Day and night switch, black and white only. The orb is drawn in "difference":
+   white wherever the sky is black, black wherever it is white. */
 .theme-btn {
   --go: .6s cubic-bezier(.65, 0, .25, 1);
   position: relative; flex: none; width: 72px; height: 32px; padding: 0; border: 0; border-radius: 16px;
@@ -92,40 +93,35 @@ h3 { font-size: 15px; font-weight: 700; line-height: 1.35; }
 .theme-btn.floats { position: fixed; top: 16px; right: 16px; z-index: 60; }
 .theme-btn .sky {
   position: absolute; inset: 0; z-index: 0; overflow: hidden; border-radius: inherit;
-  background: #1B1248; transition: background-color var(--go);
-  box-shadow: 0 0 0 1px rgba(255,255,255,.16);
+  background: #000; box-shadow: 0 0 0 1px rgba(255,255,255,.4);
 }
-/* Day sky and night sky, one fading out as the other fades in. */
-.theme-btn .sky::before, .theme-btn .sky::after { content: ""; position: absolute; inset: 0; z-index: -1; transition: opacity var(--go); }
-.theme-btn .sky::before { opacity: 0; background: linear-gradient(#5FAEE3, #BFE2F7); }
-.theme-btn .sky::after { background: linear-gradient(#110932, #251B58); }
+.theme-btn .sky::before {   /* the day sky, opening out from the middle of the moon */
+  content: ""; position: absolute; inset: -1px; z-index: -1; background: #fff;
+  clip-path: circle(0 at 17px 17px); transition: clip-path var(--go);
+}
 .theme-btn .sky > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: #fff; transition: transform var(--go), opacity var(--go); }
 .theme-btn .stars g { animation: twinkle 3.6s ease-in-out infinite; }
 .theme-btn .stars g + g { animation-delay: -1.8s; }
 @keyframes twinkle { 50% { opacity: .35; } }
-.theme-btn .clouds { transform: translateY(26px); }
+.theme-btn .clouds { transform: translateY(30px); }
 .theme-btn .orb {
-  position: absolute; top: 2px; left: 2px; width: 28px; height: 28px; border-radius: 50%;
-  background: #FAFAFC; box-shadow: 0 1px 4px rgba(0,0,0,.45);
-  transition: transform var(--go), box-shadow var(--go);
+  position: absolute; top: 2px; left: 2px; width: 28px; height: 28px;
+  mix-blend-mode: difference; transition: transform var(--go);
 }
-.theme-btn .orb::before {   /* the sun, over the moon */
-  content: ""; position: absolute; inset: 0; border-radius: 50%; opacity: 0; transition: opacity var(--go);
-  background: radial-gradient(circle at 38% 34%, #FFE58A, #FFC533 62%, #FBAF1E);
-}
-.theme-btn .moon { position: absolute; inset: 0; fill: #DDDCE5; transition: opacity var(--go); }
+.theme-btn .orb::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #fff; transition: transform var(--go); }
+.theme-btn .orb svg { position: absolute; inset: 0; transition: transform var(--go), opacity var(--go); }
+.theme-btn .moon { fill: #CFCFCF; }
+.theme-btn .rays { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; transform: scale(.4); opacity: 0; }
 .theme-btn:hover .orb { transform: translateX(2px) rotate(8deg); }
 
-html[data-theme="light"] .theme-btn .sky { background: #8FC8EC; box-shadow: 0 0 0 1px rgba(0,0,0,.1); }
-html[data-theme="light"] .theme-btn .sky::after { opacity: 0; }
-html[data-theme="light"] .theme-btn .sky::before, html[data-theme="light"] .theme-btn .orb::before { opacity: 1; }
+html[data-theme="light"] .theme-btn .sky { box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+html[data-theme="light"] .theme-btn .sky::before { clip-path: circle(64px at 57px 17px); }
 html[data-theme="light"] .theme-btn .stars { transform: translateY(-20px); opacity: 0; }
 html[data-theme="light"] .theme-btn .clouds { transform: none; }
-html[data-theme="light"] .theme-btn .moon { opacity: 0; }
-html[data-theme="light"] .theme-btn .orb {
-  transform: translateX(40px) rotate(360deg);
-  box-shadow: 0 0 0 5px rgba(255,255,255,.22), 0 0 0 11px rgba(255,255,255,.14);
-}
+html[data-theme="light"] .theme-btn .orb { transform: translateX(40px) rotate(360deg); }
+html[data-theme="light"] .theme-btn .orb::before { transform: scale(.52); }
+html[data-theme="light"] .theme-btn .moon { transform: scale(.52); opacity: 0; }
+html[data-theme="light"] .theme-btn .rays { transform: none; opacity: 1; }
 html[data-theme="light"] .theme-btn:hover .orb { transform: translateX(38px) rotate(352deg); }
 
 @media (max-width: 350px) { .app-bar .brand { font-size: 0; } }     /* the mark alone */
