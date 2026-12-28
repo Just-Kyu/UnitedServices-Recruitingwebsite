@@ -366,6 +366,12 @@ async function mailRun() {
   await step('someone signed in can still use the public application form', async () => {
     const r = await drv2.evaluate(async () => (await window.usrSupabase.from('driver_leads').insert({ ref: 'USR-9', name: 'Eve', phone: '5550009999', email: 'eve@d.com' })).error); need(!r, JSON.stringify(r));
   });
+  await step('a deleted account does not trap the browser; the same email can sign up again', async () => {
+    const p = await person(); await signUp(p, 'gone@c.com', 'carrier'); await p.waitForSelector('#o-usdot');
+    await S.sql(`delete from auth.users where email = 'gone@c.com'`); S.world.users.delete('gone@c.com'); wait60('gone@c.com');
+    await p.goto(S.BASE + '/app/carrier'); await p.waitForURL((u) => u.pathname === '/app/login' && !u.search); await sees(p, '#a-title', /welcome back/);
+    await signUp(p, 'gone@c.com', 'carrier'); await p.waitForSelector('#o-usdot'); await p.context().close();
+  });
   await step('sign out', async () => { await car.click('#app-signout'); await car.waitForURL('**/app/login'); await car.goto(S.BASE + '/app/carrier'); await car.waitForURL('**/app/login**'); });
   await step('no script errors or blocked content on any page', async () => { const e = [guest, drv, drv2, car, car2, op].flatMap((p) => p.errs); need(!e.length, [...new Set(e)].join(' || ')); });
 
