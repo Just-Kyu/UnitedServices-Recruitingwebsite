@@ -2,7 +2,7 @@
  * Black unless the person chooses day, and then it remembers the choice.
  *
  * The switch is a small sky: a white moon among stars that rolls across and
- * becomes a black sun by the clouds. The movement is all in app.css, driven by data-theme. */
+ * becomes a black sun. The movement is all in app.css, driven by data-theme. */
 (function () {
   'use strict';
   var KEY = 'usr-theme', root = document.documentElement;
@@ -46,11 +46,6 @@
       return '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + c[2] + '"/>';
     }).join('');
   }
-  // Black outline first, white on top, so the round parts join into one shape.
-  function cloud(parts, x, y, w, h) {
-    var shape = dots(parts) + '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '"/>';
-    return '<g stroke="#000" stroke-width="2.2">' + shape + '</g><g>' + shape + '</g>';
-  }
   function svg(cls, w, h, inner) {
     return '<svg class="' + cls + '" viewBox="0 0 ' + w + ' ' + h + '">' + inner + '</svg>';
   }
@@ -67,8 +62,6 @@
         svg('rays', 28, 28, '<path d="M14 1.6v2.8M14 23.6v2.8M1.6 14h2.8M23.6 14h2.8' +
           'M5.2 5.2l2 2M20.8 20.8l2 2M22.8 5.2l-2 2M7.2 20.8l-2 2"/>') +
       '</span>' +
-      svg('clouds', 72, 32, cloud([[13, 22, 4], [18.5, 19, 5.5], [25, 21.5, 4.5]], 13, 21, 12, 5) +
-        cloud([[31, 10.9, 2.5], [34.5, 9.2, 3.4], [38.2, 10.8, 2.6]], 31, 10, 7.2, 3.4)) +
     '</span>';
 
   apply();
