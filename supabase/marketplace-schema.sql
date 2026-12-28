@@ -223,7 +223,7 @@ create table if not exists public.driver_profiles (
   phone          text,
   email          text,
 
-  -- TIER 1 — free to browse, deliberately non-identifying
+  -- TIER 1 — free to browse
   city           text,
   state          text,
   years_exp      numeric(4,1),
@@ -489,7 +489,9 @@ $$;
 -- TIER 1 — the browsable driver pool
 --
 -- A view, not a policy on driver_profiles, so the identifying columns are not
--- merely filtered but absent. Nothing here identifies a person.
+-- merely filtered but absent. No phone, email or licence here. The name is, for
+-- a company that has confirmed its USDOT, and only when the driver ticked the
+-- terms that say so ('2026-12-28.2' is the first version that does).
 -- ============================================================================
 
 -- security_invoker is deliberately OFF. The view runs with its owner's
@@ -514,8 +516,12 @@ select
   d.last_active_at,
   public.driver_is_locked(d.id) as in_contact,
   d.categories,
-  d.exp_months
+  d.exp_months,
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.first_name end as first_name,
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.last_name  end as last_name
 from public.driver_profiles d
+cross join (select exists (select 1 from public.carriers c
+                            where c.id = public.my_carrier_id() and c.status = 'verified') as shown) n
 where d.is_published
   and not d.is_paused
   and d.last_active_at > now() - interval '60 days'    -- stale profiles drop out

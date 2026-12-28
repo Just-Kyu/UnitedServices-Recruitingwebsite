@@ -131,6 +131,14 @@
     if (countEl && window.USR && window.USR.animateCount) window.USR.animateCount(countEl, list.length, 500);
     else if (countEl) countEl.textContent = list.length;
 
+    // Nothing posted at all: a count of 0 and filters for nothing help no one.
+    document.querySelectorAll('.board-bar, #filters').forEach(function (el) {
+      el.style.display = drivers.length ? '' : 'none';
+    });
+    if (!drivers.length) {
+      grid.innerHTML = '<div class="board-empty"><div class="t">Search drivers from your company account</div><div><a href="app/login.html" style="text-decoration:underline">Sign in or create a free account</a> to see who is available.</div></div>';
+      return;
+    }
     if (!list.length) {
       grid.innerHTML = '<div class="board-empty"><div class="t">No drivers match those filters</div><div>Try widening your equipment or experience range — new drivers join the board daily.</div></div>';
       return;

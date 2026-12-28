@@ -591,8 +591,12 @@ select
   d.last_active_at,
   public.driver_is_locked(d.id) as in_contact,
   d.categories,
-  d.exp_months
+  d.exp_months,
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.first_name end as first_name,
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.last_name  end as last_name
 from public.driver_profiles d
+cross join (select exists (select 1 from public.carriers c
+                            where c.id = public.my_carrier_id() and c.status = 'verified') as shown) n
 where d.is_published
   and not d.is_paused
   and d.last_active_at > now() - interval '60 days'    -- stale profiles drop out

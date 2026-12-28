@@ -89,20 +89,37 @@
 
     // One driver as a carrier sees them. The driver's own preview uses the
     // same function, so it cannot promise something different.
-    driverTop: function (d, labels) {
-      function tags(list, c) {
-        return (list || []).map(function (t) { return '<span class="tag ' + c + '">' + A.esc(t) + '</span>'; }).join('');
-      }
-      var cats = (d.categories && d.categories.length ? d.categories : d.category ? [d.category] : [])
+    driverCard: function (d, labels) {
+      var name  = [d.first_name, d.last_name].filter(Boolean).join(' ');
+      var where = [d.city, d.state].filter(Boolean).join(', ');
+      var cats  = (d.categories && d.categories.length ? d.categories : d.category ? [d.category] : [])
         .map(function (c) { return labels[c] || A.title(c); });
-      if (d.sap_status && cats.indexOf(labels.sap || 'Sap') === -1) cats.unshift('SAP');
-      var meta = tags(cats, 'c-amber') + tags(d.equipment, 'c-teal') + tags(d.routes, 'c-blue') + tags(d.endorsements, 'c-coral');
-      return '<div class="top">' +
-          '<span class="exp">' + A.esc(A.exp(d)) + '</span>' +
-          '<span class="loc">' + A.esc([d.city, d.state].filter(Boolean).join(', ') || 'Location not given') + '</span>' +
-          '<span class="tag">CDL-A</span>' +
-          (d.desired_pay ? '<span class="pay">' + A.esc(d.desired_pay) + '</span>' : '') +
-        '</div>' + (meta ? '<div class="meta">' + meta + '</div>' : '');
+      var start = !d.available_from ? '' :
+        new Date(d.available_from + 'T00:00:00') <= new Date() ? 'Now' : A.date(d.available_from);
+
+      function fact(label, v) {
+        return v ? '<div><dt>' + label + '</dt><dd>' + A.esc(v) + '</dd></div>' : '';
+      }
+      function group(label, list, c) {
+        return list && list.length ? '<div><dt>' + label + '</dt><dd>' + list.map(function (t) {
+          return '<span class="tag ' + c + '">' + A.esc(t) + '</span>';
+        }).join('') + '</dd></div>' : '';
+      }
+      return '<div class="dc-head">' +
+          '<span class="avatar" aria-hidden="true">' + (name
+            ? A.esc((d.first_name || '').charAt(0) + (d.last_name || '').charAt(0))
+            : '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg>') + '</span>' +
+          '<div><h3>' + A.esc(name || 'Class A driver') + '</h3>' +
+          '<p>' + A.esc(where || 'Location not given') + ' · CDL-A</p></div>' +
+        '</div>' +
+        '<dl class="facts">' +
+          fact('Experience', A.exp(d)) + fact('Pay wanted', d.desired_pay) +
+          fact('Can start', start) + fact('Last active', d.last_active_at && A.ago(d.last_active_at)) +
+        '</dl>' +
+        '<dl class="groups">' +
+          group('Category', cats, 'cat') + group('Equipment', d.equipment, 'eq') +
+          group('Routes', d.routes, 'rt') + group('Endorsement', d.endorsements, 'rt') +
+        '</dl>';
     },
 
     title: function (s) {

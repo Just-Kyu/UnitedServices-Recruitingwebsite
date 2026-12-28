@@ -1,9 +1,8 @@
 /* Day and night. Loaded in <head> so the page never flashes the wrong one.
- * Follows the device until the person chooses, then remembers the choice. */
+ * Black unless the person chooses day, and then it remembers the choice. */
 (function () {
   'use strict';
   var KEY = 'usr-theme', root = document.documentElement;
-  var light = window.matchMedia('(prefers-color-scheme: light)');
 
   function saved() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
   function meta(name, value) {
@@ -11,11 +10,10 @@
     if (m) m.setAttribute('content', value);
   }
   function apply() {
-    var t = saved();
-    if (t !== 'light' && t !== 'dark') t = light.matches ? 'light' : 'dark';
+    var t = saved() === 'light' ? 'light' : 'dark';
     root.setAttribute('data-theme', t);
     meta('color-scheme', t);
-    meta('theme-color', t === 'light' ? '#FFFFFF' : '#0B111C');
+    meta('theme-color', t === 'light' ? '#FFFFFF' : '#000000');
     var b = document.getElementById('theme-btn');
     if (b) {
       var label = t === 'light' ? 'Switch to night mode' : 'Switch to day mode';
@@ -24,7 +22,6 @@
   }
 
   apply();
-  light.addEventListener('change', apply);
   window.addEventListener('storage', function (e) { if (e.key === KEY) apply(); });
 
   document.addEventListener('DOMContentLoaded', function () {

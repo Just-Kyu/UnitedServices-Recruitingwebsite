@@ -13,7 +13,9 @@
                    'Tanker', 'Car Hauler'];
   var ROUTES    = ['OTR', 'Regional', 'Local', 'Dedicated'];
   var ENDORSE   = ['Hazmat'];
-  var TERMS     = '2026-12-28';   // the date on /terms; change both together
+  // The date on /terms, with a number after it for a second change that day.
+  // driver_search shows a name only from '2026-12-28.2' on.
+  var TERMS     = '2026-12-28.2';
 
   var me = null;      // driver_profiles row
   var labels = {};     // category -> its name
@@ -111,7 +113,8 @@
     A.one('#meter-of').textContent = left ? left + ' to go' : '';
     var first = A.one('#p-first').value.trim();
     A.one('#hero-name').textContent = first ? first + '’s driver profile' : 'Build your driver profile';
-    A.one('#preview').innerHTML = '<div class="dcard">' + A.driverTop(collect(), labels) + '</div>';
+    A.one('#preview').innerHTML = '<div class="dcard">' +
+      A.driverCard(Object.assign(collect(), { last_active_at: new Date().toISOString() }), labels) + '</div>';
   }
 
   function collect() {
@@ -225,7 +228,7 @@
       A.busy(btn, false);
       A.say('#profile-msg', on
         ? 'Your profile is hidden. Carriers can no longer find you.'
-        : 'You are on the board. Carriers can see your experience and equipment — not your name.',
+        : 'You are on the board. Carriers can now find you.',
         on ? 'warn' : 'ok');
     }).catch(function (err) {
       A.busy(btn, false);
@@ -258,7 +261,7 @@
             'While that is live you are marked “in contact”, so other carriers hold off. ' +
             'If nobody calls, it is released automatically and you go back on the board.</div>'
           : '<div class="note ok"><b>You are on the board.</b> ' +
-            'Carriers can see your experience, equipment and region — not your name or number.</div>';
+            'Carriers can see your name, experience and equipment — not your phone, email or CDL.</div>';
       });
   }
 
