@@ -43,5 +43,19 @@ select pg_temp.ok('a carrier finds the driver under each category',
   (select count(*) from driver_search where categories @> '{sap}') = 1 and (select count(*) from driver_search where categories @> '{lease}') = 1);
 select pg_temp.ok('and each category counts them',
   (select bool_and(available = case when category in ('sap','lease') then 1 else 0 end) from category_supply()));
+
+-- Names: only for a confirmed company, only for a driver who agreed to it.
+reset role;
+insert into carriers (id, usdot, legal_name, status) values ('99000000-0000-0000-0000-0000000000c1', 990001, 'NAMES TEST LLC', 'pending');
+insert into carrier_users (carrier_id, user_id, is_owner) values ('99000000-0000-0000-0000-0000000000c1', '99000000-0000-0000-0000-000000000002', true);
+update driver_profiles set first_name = 'Nora', last_name = 'Vale', terms_version = '2026-12-28' where user_id = '99000000-0000-0000-0000-000000000001';
+create function pg_temp.seen() returns text language sql as $$ select coalesce(first_name || ' ' || last_name, 'hidden') from driver_search $$;
+update carriers set status = 'verified' where usdot = 990001;
+set role authenticated;
+select pg_temp.ok('agreed to the earlier terms: the name stays hidden', pg_temp.seen() = 'hidden');
+reset role; update driver_profiles set terms_version = '2026-12-28.2' where first_name = 'Nora'; set role authenticated;
+select pg_temp.ok('agreed to terms that say so: a confirmed company sees the name', pg_temp.seen() = 'Nora Vale');
+reset role; update carriers set status = 'pending' where usdot = 990001; set role authenticated;
+select pg_temp.ok('an unconfirmed company does not', pg_temp.seen() = 'hidden');
 reset role;
 select pg_temp.ok('the old combined category is gone', not exists (select 1 from price_table where category = 'sap_local'));

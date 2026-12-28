@@ -157,8 +157,8 @@ body.app .card.alert { border-color: var(--fg); }
 .with-side { display: grid; gap: 14px; margin-top: 14px; align-items: start; }
 .with-side > * { min-width: 0; }
 @media (min-width: 980px) {
-  .with-side { grid-template-columns: minmax(0, 1fr) 316px; gap: 18px; }
-  .side { position: sticky; top: 82px; }
+  .with-side { grid-template-columns: minmax(0, 1fr) 368px; column-gap: 18px; }
+  .side { position: sticky; top: 82px; grid-column: 2; grid-row: 1 / span 2; }
 }
 
 /* ─────────────────────────── forms ─────────────────────────── */
@@ -267,19 +267,37 @@ span.chip.bad { color: var(--bad-text); background: var(--bad-soft); }
 .empty h3 { color: var(--fg); margin-bottom: 8px; font-size: 17px; }
 
 /* ─────────────────────────── driver list ─────────────────────────── */
-.dcard { background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r); padding: 18px; }
+.dcard { container-type: inline-size; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r); padding: 20px; }
 .dcard:hover { border-color: var(--line); }
 .dcard + .dcard { margin-top: 12px; }
-.dcard .top { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; }
-.dcard .exp { font-family: var(--font-display); font-weight: 800; font-size: 20px; }
-.dcard .loc { color: var(--fg-dim); font-size: 14px; }
-.dcard .pay { margin-left: auto; font-family: var(--font-display); font-weight: 800; font-size: 17px; text-align: right; }
-.dcard .meta { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
-.dcard .foot { display: flex; align-items: center; gap: 12px; margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--line-2); flex-wrap: wrap; }
-.dcard .foot .spacer { flex: 1; }
-.dcard .seen { color: var(--fg-faint); font-size: 12.5px; }
-.side .dcard { background: var(--surface-2); margin-top: 14px; }
-.side .dcard .pay { margin-left: 0; flex-basis: 100%; text-align: left; }
+.dc-head { display: flex; align-items: center; gap: 14px; }
+.dc-head > div { min-width: 0; }
+.dc-head h3 { font-size: 19px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.dc-head p { margin: 2px 0 0; color: var(--fg-dim); font-size: 14px; }
+.avatar { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--fg); color: var(--page); font: 800 16px/1 var(--font-display); text-transform: uppercase; }
+.avatar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.facts, .groups { margin: 0; }
+.facts dd, .groups dd { margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 18px; margin: 16px 0; padding: 14px 0; border: solid var(--line-2); border-width: 1px 0; }
+.facts dt, .groups dt { font-size: 12.5px; color: var(--fg-faint); }
+.facts dd { margin-top: 2px; font-family: var(--font-display); font-weight: 700; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.groups { display: grid; gap: 10px; }
+.groups > div { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: baseline; }
+.groups dd { display: flex; flex-wrap: wrap; gap: 6px; }
+@container (max-width: 520px) {
+  .facts { grid-template-columns: 1fr 1fr; }
+  .groups > div { grid-template-columns: 1fr; gap: 6px; }
+}
+.dcard .foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px 20px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-2); flex-wrap: wrap; }
+.dcard .foot .hint { margin: 0; flex: 1 1 260px; }
+.side .dcard { background: var(--surface-2); margin-top: 14px; padding: 18px; }
+.side .dcard .tag.eq { background: var(--surface); }
+
+/* What stays back, and what it takes to release it. */
+.kept { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.kept li { display: flex; gap: 12px; font-size: 13.5px; color: var(--fg-dim); line-height: 1.45; }
+.kept b { display: block; color: var(--fg); font-weight: 600; font-size: 14px; }
+.kept svg { flex: none; width: 20px; height: 20px; margin-top: 1px; fill: none; stroke: var(--fg); stroke-width: 1.8; stroke-linecap: round; }
 
 /* ─────────────────────────── tiers ─────────────────────────── */
 .tier { border: 1px solid var(--line-2); border-radius: 12px; padding: 15px; margin-top: 12px; background: var(--surface-2); }

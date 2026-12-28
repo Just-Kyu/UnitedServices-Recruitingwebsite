@@ -223,7 +223,7 @@
     A.rpc('verify_carrier_code', { p_code: A.one('#v-code').value.trim() })
       .then(function (ok) {
         if (ok === false) throw new Error('That code is not right. After 5 wrong tries you will need a new one.');
-        return reload();
+        return reload().then(fill);   // names appear now
       })
       .catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
   }
@@ -299,8 +299,9 @@
         return;
       }
       host.innerHTML = '<p class="hint" style="margin:0 0 12px">' + rows.length +
-        (rows.length === 1 ? ' driver' : ' drivers') + ' match. Names and numbers are hidden ' +
-        'until you have checked them and paid.</p>' + rows.map(dcard).join('');
+        (rows.length === 1 ? ' driver' : ' drivers') + ' match. ' + (verified() ? '' : 'Names appear ' +
+        'once your company is confirmed. ') + 'Phone numbers and emails stay hidden until you ' +
+        'have checked the driver and paid.</p>' + rows.map(dcard).join('');
       A.all('[data-ask]').forEach(function (b) { b.addEventListener('click', askCdl); });
     }).catch(function (err) {
       A.busy(btn, false);
@@ -311,18 +312,13 @@
   function dcard(d) {
     var p = prices[d.category] || {};
 
-    return '<div class="dcard">' + A.driverTop(d, labels) +
-      '<div class="foot">' +
-        '<span class="seen">Active ' + A.esc(A.ago(d.last_active_at)) + '</span>' +
-        (d.available_from ? '<span class="seen">· free from ' + A.esc(A.date(d.available_from)) + '</span>' : '') +
-        '<span class="spacer"></span>' +
-        (d.in_contact
-          ? '<span class="tag warn">In contact with another carrier</span>'
-          : '<button class="b sm" data-ask="' + A.esc(d.id) + '">Request CDL · free</button>') +
+    return '<div class="dcard">' + A.driverCard(d, labels) +
+      '<div class="foot">' + (d.in_contact
+        ? '<span class="tag warn">In contact with another carrier</span>'
+        : '<p class="hint">Asking costs nothing. You need ' + A.esc(p.credits || '?') +
+          ' credits on account to ask, and they are only spent later if you decide to call.</p>' +
+          '<button class="b sm" data-ask="' + A.esc(d.id) + '">Request CDL · free</button>') +
       '</div>' +
-      (d.in_contact ? '' :
-        '<p class="hint">Asking costs nothing. You need ' + A.esc(p.credits || '?') +
-        ' credits on account to ask, and they are only spent later if you decide to call.</p>') +
     '</div>';
   }
 
@@ -370,13 +366,11 @@
 
   function rcard(r, d) {
     var p = d ? (prices[d.category] || {}) : {};
-    var who = d
-      ? A.esc(A.exp(d) + ' · ' +
-              [d.city, d.state].filter(Boolean).join(', '))
-      : 'This driver is no longer listed';
+    var name  = d ? [d.first_name, d.last_name].filter(Boolean).join(' ') : '';
+    var about = d ? A.exp(d) + ' · ' + [d.city, d.state].filter(Boolean).join(', ') : '';
 
-    var head = '<div class="card-h"><div><h3>' + who + '</h3>' +
-      '<p class="lede" style="font-size:13px">Asked ' + A.esc(A.ago(r.requested_at)) + '</p></div>' +
+    var head = '<div class="card-h"><div><h3>' + A.esc(name || about || 'This driver is no longer listed') + '</h3>' +
+      '<p class="lede" style="font-size:13px">' + (name ? A.esc(about) + ' · asked ' : 'Asked ') + A.esc(A.ago(r.requested_at)) + '</p></div>' +
       '<div class="spacer"></div>' + statusTag(r) + '</div>';
 
     var body = '';
@@ -442,7 +436,7 @@
     if (!verified()) { alert('Verify your company before unlocking contact details.'); return; }
 
     if (!confirm(
-      'Unlock this driver\'s name, phone and email?\n\n' +
+      'Unlock this driver\'s phone and email?\n\n' +
       'The credits are spent now and are not refunded if the driver turns you down.\n\n' +
       'We will ask whether you reached them. If you do not answer within 48 hours the ' +
       'driver goes back on the board and can take other offers — you keep their details ' +
