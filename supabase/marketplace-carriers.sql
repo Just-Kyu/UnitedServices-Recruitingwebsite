@@ -128,6 +128,31 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
+-- A company can register while FMCSA is not answering. It is then saved as
+-- "USDOT 123" with no address, and a code can never reach it. Whenever its
+-- record does arrive, fill in what was missing -- and only that.
+-- ---------------------------------------------------------------------------
+create or replace function public.carrier_from_census() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.carriers c
+     set legal_name    = case when c.legal_name = 'USDOT ' || c.usdot
+                              then coalesce(new.legal_name, c.legal_name) else c.legal_name end,
+         dba_name      = coalesce(c.dba_name, new.dba_name),
+         city          = coalesce(c.city, new.city),
+         state         = coalesce(c.state, new.state),
+         contact_email = coalesce(c.contact_email, new.email)
+   where c.usdot = new.usdot
+     and (c.contact_email is null or c.legal_name = 'USDOT ' || c.usdot);
+  return null;
+end $$;
+revoke execute on function public.carrier_from_census() from public, anon, authenticated;
+
+drop trigger if exists carrier_from_census on public.fmcsa_census;
+create trigger carrier_from_census after insert or update on public.fmcsa_census
+  for each row execute function public.carrier_from_census();
+
+-- ---------------------------------------------------------------------------
 -- Mint a code. service_role only: it returns the plaintext, which is the whole
 -- point of the check, so it must never be reachable from a browser session.
 -- ---------------------------------------------------------------------------

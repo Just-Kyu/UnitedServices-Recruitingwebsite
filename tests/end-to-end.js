@@ -99,6 +99,7 @@ async function mailRun() {
   step.pages = { drv, car };
   Object.assign(S.world.fmcsa, {
     1111: { dot_number: '1111', legal_name: 'ACME FREIGHT LLC', email_address: 'OWNER@ACME.COM', phone: '5551112222', phy_city: 'COLUMBUS', phy_state: 'OH', status_code: 'A', mcs150_date: '20250401 0000' },
+    3333: { dot_number: '3333', legal_name: 'LATE FREIGHT LLC', email_address: 'BOSS@LATE.COM', telephone: '5552223333', phy_city: 'TOLEDO', phy_state: 'OH', mcs150_date: '30-JUL-26' },
     2222: { dot_number: '2222', legal_name: 'BETA HAULING INC', phone: '5553334444', phy_city: 'DAYTON', phy_state: 'OH', status_code: 'A' } });
 
   console.log('\n— Setup —');
@@ -208,8 +209,19 @@ async function mailRun() {
   });
   await step('once confirmed it sees a first name and one letter, but no full name, phone, email or licence', async () => { await tab(car, 'find'); await sees(car, '#results', /Dan D\.[\s\S]*Eve S\.|Eve S\.[\s\S]*Dan D\./); const t = await car.content(); need(!/Dan Driver|Eve Sapp|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
   await step('same USDOT again opens a support ticket instead of a second account', async () => { const p = await person(); await signUp(p, 'copy@acme.com', 'carrier'); await register(p, '1111'); await sees(p, '#o-found', /already registered/); await p.context().close(); });
+  await step('registered while FMCSA was down: asked again later, named, and the code arrives', async () => {
+    const p = await person(); await signUp(p, 'ann@late.com', 'carrier'); S.world.fmcsaDown = true; await p.fill('#o-usdot', '3333'); await p.click('#o-look'); await p.click('#o-anyway');
+    await sees(p, '#verify-banner', /confirm you are USDOT 3333[\s\S]*FMCSA is not answering/); await p.click('#v-send'); await sees(p, '#v-msg', /FMCSA is not answering right now/); need(!lastMail('boss@late.com'), 'mail sent with no address');
+    S.world.fmcsaDown = false; S.world.fmcsaShaky = 2; await p.reload(); await sees(p, '#verify-banner', /confirm you are LATE FREIGHT LLC[\s\S]*code goes to b/); S.world.fmcsaShaky = 0; need(!/boss@late/i.test(await p.innerText('body')), 'full email shown');
+    await p.click('#v-send'); await sees(p, '#v-msg', /code sent to b/); need(lastMail('boss@late.com'), 'no email to the FMCSA address'); await p.context().close();
+  });
+  await step('the send button alone also recovers a company saved without its record', async () => {
+    await S.sql(`delete from fmcsa_census where usdot = 3333`); await S.sql(`delete from carrier_verifications where carrier_id = (select id from carriers where usdot = 3333)`); await S.sql(`update carriers set legal_name = 'USDOT 3333', contact_email = null where usdot = 3333`);
+    const p = await person(); S.world.fmcsaDown = true; await signIn(p, 'ann@late.com'); await sees(p, '#verify-banner', /FMCSA is not answering/); S.world.fmcsaDown = false; const n = S.world.emails.length;
+    await p.click('#v-send'); await sees(p, '#v-msg', /code sent to b/); need(S.world.emails.slice(n).some((m) => m.to === 'boss@late.com' && /LATE FREIGHT/.test(m.text)), 'code not sent, or without the company name'); await p.context().close();
+  });
   await step('no FMCSA email: ask for a call', async () => {
-    await signUp(car2, 'bo@beta.com', 'carrier'); await register(car2, '2222'); await sees(car2, '#verify-banner', /BETA/); await car2.click('#v-help');
+    await signUp(car2, 'bo@beta.com', 'carrier'); await register(car2, '2222'); await sees(car2, '#verify-banner', /BETA[\s\S]*no email address on file/); need(!await car2.isVisible('#v-send'), 'offers a code it cannot send');
     await car2.fill('#h-name', 'Bo'); await car2.fill('#h-phone', '5559990000'); await car2.click('#h-send'); await sees(car2, '#v-msg', /request received/);
   });
 

@@ -1165,6 +1165,26 @@ begin
          'unverified'::text;
 end $$;
 
+create or replace function public.carrier_from_census() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.carriers c
+     set legal_name    = case when c.legal_name = 'USDOT ' || c.usdot
+                              then coalesce(new.legal_name, c.legal_name) else c.legal_name end,
+         dba_name      = coalesce(c.dba_name, new.dba_name),
+         city          = coalesce(c.city, new.city),
+         state         = coalesce(c.state, new.state),
+         contact_email = coalesce(c.contact_email, new.email)
+   where c.usdot = new.usdot
+     and (c.contact_email is null or c.legal_name = 'USDOT ' || c.usdot);
+  return null;
+end $$;
+revoke execute on function public.carrier_from_census() from public, anon, authenticated;
+
+drop trigger if exists carrier_from_census on public.fmcsa_census;
+create trigger carrier_from_census after insert or update on public.fmcsa_census
+  for each row execute function public.carrier_from_census();
+
 create or replace function public.issue_verification_code(p_carrier uuid)
 returns table (code text, send_to text, legal_name text)
 language plpgsql security definer set search_path = public, extensions as $$

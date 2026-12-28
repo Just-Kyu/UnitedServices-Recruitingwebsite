@@ -50,13 +50,14 @@
     if (!n) { A.say('#usdot-msg', 'Enter your USDOT number.', 'warn'); return; }
 
     A.busy(btn, true, 'Looking up');
-    A.say('#usdot-msg', '');
+    A.say('#usdot-msg', 'Asking FMCSA. This can take up to 30 seconds.');
     var reached = true;
     syncCensus(n).then(function (ok) {
       reached = ok;
       return A.rpc('lookup_usdot', { p_usdot: n });
     }).then(function (rows) {
       A.busy(btn, false);
+      A.say('#usdot-msg', '');
       var f = rows && rows[0];
 
       if (!f) {
@@ -66,8 +67,8 @@
             ? '<b>FMCSA has no carrier with USDOT ' + A.esc(n) + '.</b> ' +
               'Check the number. If it is right and brand new, you can still register ' +
               'and verify by phone.'
-            : '<b>We could not reach FMCSA just now.</b> Try again in a minute — that is ' +
-              'where we find the address for your code. Or register now and verify by phone.') +
+            : '<b>We could not reach FMCSA just now.</b> Try again in a minute, or register ' +
+              'now: we will ask FMCSA again for your company name and the address for your code.') +
           '</div>' +
           '<div class="btn-row"><button class="b" id="o-anyway">Register anyway</button></div></div>';
         A.one('#o-anyway').addEventListener('click', function () { register(n, this); });
@@ -151,6 +152,7 @@
 
         '<div class="note">Drivers see that we could not confirm you, and some will decline ' +
           'on that basis alone. Verifying takes a minute.</div>' +
+        '<p class="hint" id="v-where" role="status"></p>' +
 
         '<div class="btn-row">' +
           '<button class="b" id="v-send">Email me a code</button>' +
@@ -182,6 +184,45 @@
     });
     A.one('#f-code').addEventListener('submit', checkCode);
     A.one('#h-send').addEventListener('click', helpRequest);
+    where();
+  }
+
+  // Says where the code will go before anyone asks for one. A company that was
+  // registered while FMCSA was not answering has no record yet, so this asks
+  // again; the database then fills in its name and address by itself.
+  var asked = false;
+  function where() {
+    var dot = carrier.usdot, el = A.one('#v-where');
+    function record() { return A.rpc('lookup_usdot', { p_usdot: dot }).then(function (r) { return r && r[0]; }); }
+
+    record().then(function (f) {
+      if (f || asked) return f;
+      asked = true;
+      el.textContent = 'Looking up your company at FMCSA. This can take up to 30 seconds.';
+      return syncCensus(dot).then(function (ok) {
+        return record().then(function (f) {
+          if (f) { reload(); return null; }   // draws this card again, complete
+          el.textContent = ok
+            ? 'FMCSA has no company with USDOT ' + dot + ', so we verify you by phone.'
+            : 'FMCSA is not answering right now. Try again in a few minutes, or ask us to call you.';
+          if (ok) byPhone();
+          return null;
+        });
+      });
+    }).then(function (f) {
+      if (!f) return;
+      el.textContent = f.has_email
+        ? 'The code goes to ' + f.masked_email + ', the address FMCSA has on file for this USDOT.'
+        : 'FMCSA has no email address on file for this USDOT, so we verify you by phone.';
+      if (!f.has_email) byPhone();
+    }).catch(function () { el.textContent = ''; });
+  }
+
+  // No address to send a code to: the call is the only way, so open it.
+  function byPhone() {
+    A.one('#v-send').hidden = true;
+    A.one('#v-help').hidden = true;
+    A.one('#v-help-form').hidden = false;
   }
 
   // The code is minted and mailed server-side: issue_verification_code is
@@ -204,15 +245,17 @@
       return r.json().then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       A.busy(btn, false);
-      if (!res.ok) throw new Error(res.j.error || 'Could not send the code');
+      if (!res.ok) {
+        if (res.j.call) byPhone();
+        throw new Error(res.j.error || 'Could not send the code');
+      }
       A.one('#f-code').hidden = false;
       A.say('#v-msg', 'Code sent to ' + (res.j.masked || 'the address on file') +
                       '. It expires in 30 minutes.', 'ok');
       A.one('#v-code').focus();
     }).catch(function (err) {
       A.busy(btn, false);
-      A.say('#v-msg', A.clean(err) +
-        ' — if the address is dead, use “I cannot use that address”.', 'bad');
+      A.say('#v-msg', A.clean(err), 'bad');
     });
   }
 
