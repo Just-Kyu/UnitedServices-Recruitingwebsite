@@ -13,13 +13,15 @@ const FMCSA_ROW = { dot_number: '777001', legal_name: ' PREMIER TRUCKING LLC ', 
                     phone: '6145550100', phy_city: 'COLUMBUS', phy_state: 'OH', status_code: 'A',
                     mcs150_date: '20260303 0000' };
 
-function net({ role = 'carrier', kept = [], fmcsa = [FMCSA_ROW], fmcsaStatus = 200 } = {}) {
+function net({ role = 'carrier', kept = [], fmcsa = [FMCSA_ROW], fmcsaStatus = 200,
+               backup = [], backupStatus = 200 } = {}) {
   const calls = [];
   globalThis.fetch = async (url, o = {}) => {
     calls.push({ url: String(url), method: o.method || 'GET', headers: o.headers || {}, body: o.body });
     const r = (b, s = 200) => new Response(b === null ? null : JSON.stringify(b), { status: s });
     if (url.includes('/rpc/my_role')) return r(role);
     if (url.includes('/rpc/')) return r(url.includes('claim_') ? [] : 3);
+    if (url.includes('kjg3-diqy')) return r(backup, backupStatus);
     if (url.includes('data.transportation.gov')) return r(fmcsa, fmcsaStatus);
     if (url.includes('/fmcsa_census') && o.method === 'POST') return r(null, 201);
     if (url.includes('/fmcsa_census')) return r(kept);
@@ -63,6 +65,23 @@ calls = net({ kept: old(3), fmcsaStatus: 429 }); r = await ask({ usdot: 777001 }
 check('an older copy is used when FMCSA is down', r.status === 200 && r.body.stale === true);
 calls = net({ fmcsaStatus: 429 }); r = await ask({ usdot: 777001 });
 check('no copy and FMCSA down says so, not "not found"', r.status === 503 && !('found' in r.body));
+const BACKUP_ROW = { dot_number: '777001', legal_name: 'PREMIER TRUCKING LLC', email_address: 'Ops@Premier.com',
+                     telephone: '(614) 555-0100', phy_city: 'COLUMBUS', phy_state: 'OH', mcs150_date: '03-MAR-26' };
+calls = net({ fmcsaStatus: 429, backup: [BACKUP_ROW] }); r = await ask({ usdot: 777001 });
+const spare = JSON.parse(to(calls, '/fmcsa_census', 'POST').body);
+check('when the main file refuses, the safety census answers', r.status === 200 && r.body.found === true);
+check('and its different columns are mapped', spare.email === 'ops@premier.com' && spare.phone === '(614) 555-0100'
+  && spare.mcs150_date === '2026-03-03' && spare.status === null);
+calls = net({ fmcsaStatus: 429, backup: [{ ...BACKUP_ROW, mcs150_date: '31-DEC-98' }] }); await ask({ usdot: 777001 });
+check('a two-digit year from last century stays there',
+  JSON.parse(to(calls, '/fmcsa_census', 'POST').body).mcs150_date === '1998-12-31');
+calls = net({ backup: [{ ...BACKUP_ROW, email_address: 'old@premier.com' }] }); await ask({ usdot: 777001 });
+check('the main file wins when both answer', JSON.parse(to(calls, '/fmcsa_census', 'POST').body).email === 'ops@premier.com');
+calls = net({ kept: old(3), fmcsaStatus: 429, backup: [BACKUP_ROW] }); r = await ask({ usdot: 777001 });
+check('a copy we hold is not overwritten from the backup', r.body.stale === true && !to(calls, '/fmcsa_census', 'POST'));
+calls = net({ fmcsaStatus: 429, backupStatus: 429 }); r = await ask({ usdot: 777001 });
+check('both refusing is "not answering"', r.status === 503 && !('found' in r.body));
+
 calls = net({ fmcsa: [] }); r = await ask({ usdot: 5 });
 check('an unknown USDOT is found:false and nothing is saved', r.body.found === false && !to(calls, '/fmcsa_census', 'POST'));
 calls = net({ fmcsa: [{ ...FMCSA_ROW, email_address: 'none' }] }); await ask({ usdot: 777001 });
