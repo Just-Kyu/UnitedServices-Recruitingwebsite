@@ -111,6 +111,14 @@
     if (countEl && window.USR && window.USR.animateCount) window.USR.animateCount(countEl, list.length, 500);
     else if (countEl) countEl.textContent = list.length;
 
+    // Nothing posted at all: a count of 0 and filters for nothing help no one.
+    document.querySelectorAll('.board-bar, #filters').forEach(function (el) {
+      el.style.display = offers.length ? '' : 'none';
+    });
+    if (!offers.length) {
+      grid.innerHTML = '<div class="board-empty"><div class="t">No openings are posted right now</div><div><a href="apply.html" style="text-decoration:underline">Tell us what you\'re looking for</a> and we\'ll call when one fits.</div></div>';
+      return;
+    }
     if (!list.length) {
       grid.innerHTML = '<div class="board-empty"><div class="t">No offers match those filters</div><div>Try widening the equipment range — new offers post throughout the week.</div></div>';
       return;
