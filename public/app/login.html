@@ -151,6 +151,15 @@
     A.one('#a-tabs').hidden = true;
     A.one('#email-wrap').hidden = true;
     A.one('#pass-wrap').hidden = true;
+    // Unless the account itself is gone, and this browser only remembers it.
+    // Then forget it and start over, or they could never sign in or up here.
+    sb.auth.getUser().then(function (r) {
+      var s = r.error && r.error.status;
+      if (s === 400 || s === 401 || s === 403 || s === 404) {
+        var again = function () { location.replace('login.html'); };
+        sb.auth.signOut({ scope: 'local' }).then(again, again);
+      }
+    });
   } else {
     setMode(q.get('mode') === 'up' ? 'up' : 'in');
   }
