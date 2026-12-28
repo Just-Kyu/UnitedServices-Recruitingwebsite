@@ -210,9 +210,11 @@ const CARRIER_DATA = {
 
     const was = await page.getAttribute('html', 'data-theme');
     await page.click('#theme-btn');
+    await page.waitForFunction((w) => document.documentElement.dataset.theme !== w, was);
     const now = await page.getAttribute('html', 'data-theme');
-    r.push({ ok: was !== now && await page.evaluate(() => localStorage.getItem('usr-theme')) === now,
-             msg: `day and night button switches and is remembered (${was} to ${now})` });
+    r.push({ ok: await page.evaluate(() => localStorage.getItem('usr-theme')) === now &&
+                 await page.getAttribute('#theme-btn', 'aria-checked') === String(now === 'dark'),
+             msg: `day and night switch works and is remembered (${was} to ${now})` });
 
     const pubLabel = await page.textContent('#p-publish');
     r.push({ ok: /Unpublish/.test(pubLabel), msg: `publish button reflects live state ("${pubLabel.trim()}")` });
