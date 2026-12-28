@@ -206,7 +206,7 @@ async function mailRun() {
     await car.fill('#v-code', '000000'); await car.click('#v-check'); await sees(car, '#v-msg', /code is not right/); const [g] = await S.sql(`select attempts from carrier_verifications order by created_at desc limit 1`); need(g.attempts === 1, 'wrong guess not counted'); await car.fill('#v-code', /\d{6}/.exec(m.subject)[0]); await car.click('#v-check');
     await car.waitForFunction(() => !document.querySelector('#verify-banner').innerText);
   });
-  await step('once confirmed it sees names, but still no phone, email or licence', async () => { await tab(car, 'find'); await sees(car, '#results', /Dan Driver[\s\S]*Eve Sapp|Eve Sapp[\s\S]*Dan Driver/); const t = await car.content(); need(!/777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
+  await step('once confirmed it sees a first name and one letter, but no full name, phone, email or licence', async () => { await tab(car, 'find'); await sees(car, '#results', /Dan D\.[\s\S]*Eve S\.|Eve S\.[\s\S]*Dan D\./); const t = await car.content(); need(!/Dan Driver|Eve Sapp|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
   await step('same USDOT again opens a support ticket instead of a second account', async () => { const p = await person(); await signUp(p, 'copy@acme.com', 'carrier'); await register(p, '1111'); await sees(p, '#o-found', /already registered/); await p.context().close(); });
   await step('no FMCSA email: ask for a call', async () => {
     await signUp(car2, 'bo@beta.com', 'carrier'); await register(car2, '2222'); await sees(car2, '#verify-banner', /BETA/); await car2.click('#v-help');

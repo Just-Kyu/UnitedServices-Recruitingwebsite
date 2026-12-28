@@ -111,10 +111,14 @@
     A.one('#meter').setAttribute('aria-valuenow', pct);
     A.one('#meter-n').textContent = left ? 'Profile ' + pct + '% ready' : 'Ready for carriers';
     A.one('#meter-of').textContent = left ? left + ' to go' : '';
-    var first = A.one('#p-first').value.trim();
+    var first = A.one('#p-first').value.trim(), last = A.one('#p-last').value.trim();
     A.one('#hero-name').textContent = first ? first + '’s driver profile' : 'Build your driver profile';
     A.one('#preview').innerHTML = '<div class="dcard">' +
-      A.driverCard(Object.assign(collect(), { last_active_at: new Date().toISOString() }), labels) + '</div>';
+      A.driverCard(Object.assign(collect(), {
+        last_active_at: new Date().toISOString(),
+        // One letter, as driver_search sends it to carriers.
+        last_name: last ? last.charAt(0).toUpperCase() + '.' : ''
+      }), labels) + '</div>';
   }
 
   function collect() {
@@ -261,7 +265,7 @@
             'While that is live you are marked “in contact”, so other carriers hold off. ' +
             'If nobody calls, it is released automatically and you go back on the board.</div>'
           : '<div class="note ok"><b>You are on the board.</b> ' +
-            'Carriers can see your name, experience and equipment — not your phone, email or CDL.</div>';
+            'Carriers can see your first name, experience and equipment — not your phone, email or CDL.</div>';
       });
   }
 
@@ -372,7 +376,7 @@
       return '<div class="card">' + head + warn +
         '<label class="check"><input type="checkbox" data-consent="' + A.esc(r.id) + '">' +
           '<span>' + A.esc(r.consent_text) + '</span></label>' +
-        '<p class="hint">Approving shares your name, licence number, date of birth and ' +
+        '<p class="hint">Approving shares your full name, licence number, date of birth and ' +
           'licence dates with this carrier only, so they can run your MVR and PSP. ' +
           'It does not share your phone or email, and it expires after 30 days. ' +
           'You can withdraw it at any time.</p>' +

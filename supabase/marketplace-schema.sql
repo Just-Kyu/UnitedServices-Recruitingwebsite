@@ -489,7 +489,9 @@ $$;
 -- TIER 1 — the browsable driver pool
 --
 -- A view, not a policy on driver_profiles, so the identifying columns are not
--- merely filtered but absent. No phone, email or licence here. The name is, for
+-- merely filtered but absent. No phone, email or licence here. The first name and
+-- the first letter of the last are ('John D.', never the rest: a full name can be
+-- looked up and called without paying), for
 -- a company that has confirmed its USDOT, and only when the driver ticked the
 -- terms that say so ('2026-12-28.2' is the first version that does).
 -- ============================================================================
@@ -518,7 +520,7 @@ select
   d.categories,
   d.exp_months,
   case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.first_name end as first_name,
-  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.last_name  end as last_name
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then upper(left(nullif(btrim(d.last_name), ''), 1)) || '.' end as last_name
 from public.driver_profiles d
 cross join (select exists (select 1 from public.carriers c
                             where c.id = public.my_carrier_id() and c.status = 'verified') as shown) n
