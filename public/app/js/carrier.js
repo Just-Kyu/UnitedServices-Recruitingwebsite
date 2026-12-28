@@ -17,7 +17,6 @@
   var carrier = null;
   var prices  = {};
   var labels  = {};     // category -> its name
-  var COLOUR  = { company_driver: 'c-blue', lease: 'c-teal', owner_operator: 'c-coral' };
 
   function verified() { return carrier && carrier.status === 'verified'; }
   function money(c) { return '$' + (c / 100).toFixed(c % 100 ? 2 : 0); }
@@ -252,7 +251,7 @@
 
       A.one('#supply').innerHTML = (rows || []).map(function (r) {
         var sap = r.category === 'sap';
-        return '<div class="pack ' + (COLOUR[r.category] || 'c-amber') + (sap && r.available > 0 ? ' star' : '') + '">' +
+        return '<div class="pack' + (sap && r.available > 0 ? ' star' : '') + '">' +
           '<div class="pc">' + A.esc(r.available) + '</div>' +
           '<div class="pp">' + A.esc(r.label || A.title(r.category)) + '</div>' +
           '<div class="pp" style="margin-top:6px;color:var(--fg-faint)">' +

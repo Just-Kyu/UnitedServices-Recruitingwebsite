@@ -96,7 +96,7 @@
       var cats = (d.categories && d.categories.length ? d.categories : d.category ? [d.category] : [])
         .map(function (c) { return labels[c] || A.title(c); });
       if (d.sap_status && cats.indexOf(labels.sap || 'Sap') === -1) cats.unshift('SAP');
-      var meta = tags(cats, 'c-amber') + tags(d.equipment, 'c-teal') + tags(d.routes, 'c-blue') + tags(d.endorsements, 'c-coral');
+      var meta = tags(cats, 'cat') + tags(d.equipment, 'eq') + tags(d.routes, 'rt') + tags(d.endorsements, 'rt');
       return '<div class="top">' +
           '<span class="exp">' + A.esc(A.exp(d)) + '</span>' +
           '<span class="loc">' + A.esc([d.city, d.state].filter(Boolean).join(', ') || 'Location not given') + '</span>' +
