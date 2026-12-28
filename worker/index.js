@@ -120,6 +120,72 @@ async function askFmcsa(env, url, fields, n, ms) {
   return res.json();
 }
 
+/* Both files refuse callers for seconds at a time and then answer, and the
+ * backup has been seen taking 15 seconds over it. So a refusal is asked again
+ * until time runs out. Resolves to the rows, or null if there was no answer. */
+const CENSUS_WAIT_MS = 25000;
+
+async function keepAsking(ask, until, over) {
+  for (let pause = 700; ; pause = Math.min(pause * 1.6, 3000)) {
+    try { return await ask(Math.max(until - Date.now(), 1)); }
+    catch (e) { console.log('census lookup failed', e.message); }
+    if (over() || Date.now() + pause >= until) return null;
+    await new Promise((r) => setTimeout(r, pause));
+  }
+}
+
+async function readCensus(env, n, spare) {
+  const until = Date.now() + (Number(env.FMCSA_WAIT_MS) || CENSUS_WAIT_MS);
+  let done = false;
+  const main = (ms) => askFmcsa(env, CENSUS_URL, CENSUS_FIELDS, n, ms);
+  // Both at once, so a refusal from the main file costs no extra waiting.
+  const backup = !spare ? null
+    : keepAsking((ms) => askFmcsa(env, BACKUP_URL, BACKUP_FIELDS, n, ms), until, () => done);
+
+  try {
+    // The main file knows more, so it gets the first say.
+    try { return await main(6000); } catch (e) { console.log('census lookup failed', e.message); }
+    if (!spare) return null;
+    const again = keepAsking(main, until, () => done);
+    // Missing from the backup proves nothing: only the main file can say "no".
+    const some = (rows) => (rows && rows.length ? rows : null);
+    return await Promise.race([
+      again.then((rows) => rows || backup.then(some)),
+      backup.then((rows) => some(rows) || again)
+    ]);
+  } finally { done = true; }
+}
+
+/* Gets one carrier's record into fmcsa_census. A trigger there completes any
+ * company that was registered while FMCSA was not answering. */
+async function syncCensus(env, n) {
+  const table = `${env.SUPABASE_URL}/rest/v1/fmcsa_census`;
+  const headers = dbHeaders(env, env.SUPABASE_SERVICE_KEY);
+
+  const have = await fetch(`${table}?usdot=eq.${n}&select=synced_at`, { headers });
+  const kept = have.ok ? (await have.json())[0] : null;
+  if (kept && Date.now() - Date.parse(kept.synced_at) < CENSUS_FRESH_MS) return { found: true };
+
+  // With an older copy in hand the backup is not needed: that copy may be newer.
+  const rows = await readCensus(env, n, !kept);
+  if (!rows) {
+    // An older copy beats sending a real carrier away.
+    return kept ? { found: true, stale: true } : { status: 503, error: 'FMCSA is not answering right now' };
+  }
+  if (!rows.length) return { found: false };
+
+  const saved = await fetch(`${table}?on_conflict=usdot`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(censusRow(rows[0]))
+  });
+  if (!saved.ok) {
+    console.log('census save failed', saved.status, (await saved.text()).slice(0, 200));
+    return { status: 502, error: 'Could not save the FMCSA record' };
+  }
+  return { found: true };
+}
+
 async function usdot(request, env) {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
 
@@ -138,45 +204,8 @@ async function usdot(request, env) {
   const n = Number(body.usdot);
   if (!Number.isInteger(n) || n <= 0 || n > 99999999) return json({ error: 'Enter a valid USDOT number' }, 400);
 
-  const table = `${env.SUPABASE_URL}/rest/v1/fmcsa_census`;
-  const headers = dbHeaders(env, env.SUPABASE_SERVICE_KEY);
-
-  const have = await fetch(`${table}?usdot=eq.${n}&select=synced_at`, { headers });
-  const kept = have.ok ? (await have.json())[0] : null;
-  if (kept && Date.now() - Date.parse(kept.synced_at) < CENSUS_FRESH_MS) return json({ found: true });
-
-  // Both at once, so a refusal from the main file costs no extra waiting. With
-  // an older copy in hand the backup is not needed: that copy may be newer.
-  const main = askFmcsa(env, CENSUS_URL, CENSUS_FIELDS, n, 6000);
-  const backup = kept ? null
-    : askFmcsa(env, BACKUP_URL, BACKUP_FIELDS, n, 8000).catch((e) => {
-      console.log('backup census failed', e.message);
-      return [];
-    });
-
-  let rows;
-  try {
-    rows = await main;
-  } catch (e) {
-    console.log('census lookup failed', e.message);
-    // An older copy beats sending a real carrier away.
-    if (kept) return json({ found: true, stale: true });
-    rows = await backup;
-    // Missing from the backup proves nothing, so this is not "found: false".
-    if (!rows.length) return json({ error: 'FMCSA is not answering right now' }, 503);
-  }
-  if (!rows.length) return json({ found: false });
-
-  const saved = await fetch(`${table}?on_conflict=usdot`, {
-    method: 'POST',
-    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(censusRow(rows[0]))
-  });
-  if (!saved.ok) {
-    console.log('census save failed', saved.status, (await saved.text()).slice(0, 200));
-    return json({ error: 'Could not save the FMCSA record' }, 502);
-  }
-  return json({ found: true });
+  const { status, ...answer } = await syncCensus(env, n);
+  return json(answer, status || 200);
 }
 
 /* ─────────────────── POST /api/send-verification ─────────────────── */
@@ -196,6 +225,23 @@ async function sendVerification(request, env) {
   try { mine = await pg(env, 'my_carrier_id', {}, userToken); }
   catch (e) { return json({ error: e.message }, 401); }
   if (!mine) return json({ error: 'This account is not attached to a carrier' }, 403);
+
+  // Registered while FMCSA was not answering? Then there is no address yet.
+  const own = `${env.SUPABASE_URL}/rest/v1/carriers?id=eq.${mine}&select=usdot,contact_email`;
+  const read = async () => {
+    const r = await fetch(own, { headers: dbHeaders(env, env.SUPABASE_SERVICE_KEY) });
+    return r.ok ? (await r.json())[0] : null;
+  };
+  let company = await read();
+  if (company && !company.contact_email) {
+    const got = await syncCensus(env, Number(company.usdot));
+    if (got.error) return json({ error: 'FMCSA is not answering right now, so we cannot look up your address. ' +
+      'Try again in a few minutes, or ask us to call you.' }, 503);
+    company = await read();
+    if (company && !company.contact_email) return json({ call: true, error: (got.found
+      ? 'FMCSA has no email address on file for USDOT ' : 'FMCSA has no company with USDOT ') + company.usdot +
+      ', so we cannot send a code. Tell us who to call instead.' }, 409);
+  }
 
   let issued;
   try { issued = await pg(env, 'issue_verification_code', { p_carrier: mine }, env.SUPABASE_SERVICE_KEY); }

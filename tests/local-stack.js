@@ -210,7 +210,7 @@ async function auth(req, url, body, me) {
 
 /* ── outside services, as the server code sees them ── */
 const env = { SUPABASE_URL: BASE, SUPABASE_SERVICE_KEY: SERVICE, SITE_URL: BASE,
-  RESEND_API_KEY: 're_test', STRIPE_SECRET_KEY: 'sk_test', STRIPE_WEBHOOK_SECRET: WHSEC };
+  FMCSA_WAIT_MS: '2500', RESEND_API_KEY: 're_test', STRIPE_SECRET_KEY: 'sk_test', STRIPE_WEBHOOK_SECRET: WHSEC };
 const real = globalThis.fetch;
 globalThis.fetch = async (u, o = {}) => {
   const url = String(u);
@@ -226,6 +226,8 @@ globalThis.fetch = async (u, o = {}) => {
   }
   if (url.startsWith('https://data.transportation.gov/')) {
     if (world.fmcsaDown) return ok({ message: 'Too many requests' }, 429);
+    // As on 28 December: the main file refuses, the backup refuses once, then answers.
+    if (world.fmcsaShaky && (/az4n/.test(url) || world.fmcsaShaky-- > 1)) return ok({ message: 'Service unavailable' }, 503);
     const n = (/dot_number(?:=|%3D|%20%3D%20|\+?=\+?)'?(\d+)/i.exec(decodeURIComponent(url)) || [])[1];
     return ok(world.fmcsa[n] ? [world.fmcsa[n]] : []);
   }

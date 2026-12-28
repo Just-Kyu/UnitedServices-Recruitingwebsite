@@ -179,6 +179,7 @@ body.app .card {
 }
 body.app .card:hover { transform: none; border-color: var(--line-2); }
 .card + .card { margin-top: 14px; }
+#verify-banner .card { margin-bottom: 14px; }
 .card-h { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 4px; }
 .card-h .spacer { flex: 1; }
 body.app .card.alert { border-color: var(--fg); }

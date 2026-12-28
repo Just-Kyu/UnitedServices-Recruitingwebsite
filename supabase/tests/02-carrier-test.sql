@@ -112,3 +112,18 @@ insert into driver_profiles (user_id, first_name, last_name, city, state, years_
 values ('bb000000-0000-0000-0000-000000000001','Sam','Sap','Tulsa','OK',2,'local',true,true);
 set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
 select category, credits, available from category_supply();
+
+\echo '=== 13. registered while FMCSA was down: the record fills it in later ==='
+reset role;
+insert into carriers (usdot, legal_name) values (5500100, 'USDOT 5500100');
+insert into carriers (usdot, legal_name, city, contact_email) values (5500200, 'KEPT NAME LLC', 'Akron', 'kept@x.com');
+insert into fmcsa_census (usdot, legal_name, email, city, state)
+values (5500100, 'LATE FREIGHT LLC', 'late@x.com', 'Toledo', 'OH'), (5500200, 'OTHER NAME', 'other@x.com', 'Dayton', 'OH');
+do $$ begin
+  if (select legal_name || '|' || contact_email || '|' || city from carriers where usdot = 5500100) <> 'LATE FREIGHT LLC|late@x.com|Toledo'
+    then raise exception 'FAIL: not filled in' using errcode = 'triggered_action_exception'; end if;
+  raise notice 'PASS: name, address and city filled in';
+  if (select legal_name || '|' || contact_email || '|' || city from carriers where usdot = 5500200) <> 'KEPT NAME LLC|kept@x.com|Akron'
+    then raise exception 'FAIL: overwrote a complete company' using errcode = 'triggered_action_exception'; end if;
+  raise notice 'PASS: a complete company is left alone';
+end $$;
