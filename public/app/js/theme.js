@@ -73,7 +73,12 @@
     b.setAttribute('role', 'switch');
     b.setAttribute('aria-label', 'Night mode');
     b.innerHTML = SKY;
-    b.addEventListener('click', change);
+    b.addEventListener('click', function (e) {
+      change();
+      // After a mouse click the next key press would draw the keyboard ring
+      // around it. detail is 0 when the click came from the keyboard.
+      if (e.detail) b.blur();
+    });
     var who = document.getElementById('app-bar-who');
     if (who) who.parentNode.insertBefore(b, who);
     else { b.classList.add('floats'); document.body.appendChild(b); }

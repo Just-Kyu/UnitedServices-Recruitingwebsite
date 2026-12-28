@@ -216,6 +216,9 @@ const CARRIER_DATA = {
                  await page.getAttribute('#theme-btn', 'aria-checked') === String(now === 'dark'),
              msg: `day and night switch works and is remembered (${was} to ${now})` });
 
+    const tall = await page.$$eval('#theme-btn, #app-bar-who .tag', (l) => l.map((e) => e.getBoundingClientRect().height));
+    r.push({ ok: tall.length === 2 && Math.abs(tall[0] - tall[1]) < .5, msg: `switch is as tall as the badge beside it (${tall.map((n) => n.toFixed(1)).join(', ')})` });
+
     const pubLabel = await page.textContent('#p-publish');
     r.push({ ok: /Unpublish/.test(pubLabel), msg: `publish button reflects live state ("${pubLabel.trim()}")` });
 
