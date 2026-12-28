@@ -57,12 +57,13 @@ async function signIn(p, email, pass = PASS) {
   await p.goto(S.BASE + '/app/login'); await p.fill('#a-email', email); await p.fill('#a-pass', pass); await p.click('#a-go');
 }
 async function driverProfile(p, o) {
-  await p.waitForFunction(() => document.querySelectorAll('#p-category option').length > 1);
+  await p.waitForSelector('#p-category input', { state: 'attached' });
   await p.fill('#p-first', o.first); await p.fill('#p-last', o.last); await p.fill('#p-phone', o.phone);
-  await p.fill('#p-city', o.city); await p.fill('#p-state', o.state); await p.fill('#p-exp', String(o.exp));
-  await p.selectOption('#p-class', 'A'); await p.selectOption('#p-category', o.cat);
+  await p.fill('#p-city', o.city); await p.fill('#p-state', o.state); await p.fill('#p-exp-y', String(o.exp[0])); await p.fill('#p-exp-m', String(o.exp[1]));
+  for (const c of o.cats) await p.check(`#p-category input[value="${c}"]`, { force: true });
   await p.check(`#p-equipment input[value="${o.eq}"]`, { force: true }); await p.check('#p-routes input[value="OTR"]', { force: true });
-  if (o.sap) await p.check('#p-sap', { force: true });
+  if (o.sap) await p.check('#p-sap');
+  await p.check('#p-terms');
 }
 async function licence(p, n) {
   await tab(p, 'cdl'); await p.fill('#c-number', n); await p.fill('#c-dob', '1990-04-05'); await p.fill('#c-issue-state', 'OH');
@@ -170,12 +171,16 @@ async function mailRun() {
   });
 
   console.log('\n— Driver —');
-  await step('cannot publish an empty profile; told what is missing', async () => { await drv.waitForFunction(() => document.querySelectorAll('#p-category option').length > 1); await drv.click('#p-publish'); await sees(drv, '#profile-msg', /add your name/); });
+  await step('cannot publish an empty profile; told what is missing', async () => { await drv.waitForSelector('#p-category input', { state: 'attached' }); await drv.click('#p-publish'); await sees(drv, '#profile-msg', /add your name/); });
   await step('fill in, save and publish a profile', async () => {
-    await driverProfile(drv, { first: 'Dan', last: 'Driver', phone: '(555) 777-8888', city: 'Columbus', state: 'oh', exp: 5, cat: 'company_driver', eq: 'Reefer' });
+    await driverProfile(drv, { first: 'Dan', last: 'Driver', phone: '(555) 777-8888', city: 'Columbus', state: 'oh', exp: [5, 4], cats: ['local', 'company_driver'], eq: 'Reefer' });
     await drv.click('#p-save'); await sees(drv, '#profile-msg', /^saved/); await drv.click('#p-publish'); await sees(drv, '#status-strip', /on the board/);
-    await driverProfile(drv2, { first: 'Eve', last: 'Sapp', phone: '(555) 222-3333', city: 'Dallas', state: 'TX', exp: 1, cat: 'sap_local', eq: 'Flatbed', sap: true });
+    await driverProfile(drv2, { first: 'Eve', last: 'Sapp', phone: '(555) 222-3333', city: 'Dallas', state: 'TX', exp: [1, 2], cats: [], eq: 'Flatbed', sap: true });
+    await drv2.uncheck('#p-terms'); await drv2.click('#p-publish'); await sees(drv2, '#profile-msg', /agreement to the terms/); await drv2.check('#p-terms');
     await drv2.click('#p-publish'); await sees(drv2, '#status-strip', /on the board/);
+    const [dan, eve] = await S.sql('select category, categories, exp_months, terms_version, terms_accepted_at from driver_profiles order by first_name');
+    need(dan.category === 'company_driver' && dan.categories.length === 2 && dan.exp_months === 64, JSON.stringify(dan));
+    need(eve.category === 'sap' && eve.exp_months === 14 && eve.terms_version && eve.terms_accepted_at, JSON.stringify(eve));
   });
   await step('save licence details, encrypted, and read them back', async () => {
     await licence(drv, 'OH1234567'); await sees(drv, '#cdl-msg', /saved and encrypted/);

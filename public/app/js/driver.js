@@ -10,21 +10,22 @@
   var A = window.USR, sb = A.sb;
 
   var EQUIPMENT = ['Dry Van', 'Reefer', 'Flatbed', 'Step Deck', 'Power Only',
-                   'Tanker', 'Car Hauler', 'Conestoga', 'Hotshot'];
+                   'Tanker', 'Car Hauler'];
   var ROUTES    = ['OTR', 'Regional', 'Local', 'Dedicated'];
-  var ENDORSE   = ['Hazmat', 'Tanker', 'Doubles/Triples', 'TWIC', 'Passenger', 'School Bus'];
+  var ENDORSE   = ['Hazmat'];
+  var TERMS     = '2026-12-28';   // the date on /terms; change both together
 
   var me = null;      // driver_profiles row
-  var prices = [];
+  var labels = {};     // category -> its name
   var hasCdl = false;  // a yes to a carrier is worth nothing without one
 
   /* ── chips ──────────────────────────────────────────────────── */
 
-  function chips(host, list, name) {
+  function chips(host, list, name, text) {
     A.one(host).innerHTML = list.map(function (v, i) {
       var id = name + '-' + i;
       return '<label class="chip"><input type="checkbox" id="' + id + '" value="' + A.esc(v) + '">' +
-             '<span>' + A.esc(v) + '</span></label>';
+             '<span>' + A.esc(text ? text[v] : v) + '</span></label>';
     }).join('');
   }
   function chipsGet(host) {
@@ -45,26 +46,45 @@
     A.one('#p-email').value     = me.email || A.user.email || '';
     A.one('#p-city').value      = me.city || '';
     A.one('#p-state').value     = me.state || '';
-    A.one('#p-exp').value       = me.years_exp == null ? '' : me.years_exp;
-    A.one('#p-class').value     = me.cdl_class || '';
-    A.one('#p-category').value  = me.category || '';
+    A.one('#p-exp-y').value     = me.exp_months == null ? '' : Math.floor(me.exp_months / 12);
+    A.one('#p-exp-m').value     = me.exp_months == null ? '' : me.exp_months % 12;
     A.one('#p-pay').value       = me.desired_pay || '';
     A.one('#p-available').value = me.available_from || '';
     A.one('#p-sap').checked     = !!me.sap_status;
     // Defaults to on for a profile saved before the column existed.
     A.one('#p-alerts').checked  = me.email_alerts !== false;
+    chipsSet('#p-category', me.categories);
     chipsSet('#p-equipment', me.equipment);
     chipsSet('#p-routes', me.routes);
     chipsSet('#p-endorsements', me.endorsements);
     publishButton();
+    terms();
     strip();
+  }
+
+  // Agreed once is agreed: the box stays ticked until the terms change.
+  function agreed() { return !!me && me.terms_version === TERMS; }
+  function terms() {
+    var box = A.one('#p-terms');
+    if (!agreed()) return;
+    box.checked = box.disabled = true;
+    A.one('#terms-when').textContent = 'You agreed on ' + A.date(String(me.terms_accepted_at || TERMS).slice(0, 10)) + '.';
+  }
+
+  // Years and months as typed. null means nothing was typed, or not a number.
+  function months() {
+    var y = A.one('#p-exp-y').value.trim(), m = A.one('#p-exp-m').value.trim();
+    if (!y && !m) return chipsGet('#p-category').indexOf('no_experience') !== -1 ? 0 : null;
+    if (!/^\d*$/.test(y) || !/^\d*$/.test(m)) return null;
+    return Math.min(720, Number(y) * 12 + Number(m));
   }
 
   function publishButton() {
     var b = A.one('#p-publish');
-    var live = me && me.is_published && !me.is_paused;
-    b.textContent = live ? 'Unpublish' : 'Publish my profile';
-    b.classList.toggle('danger', !!live);
+    var on = me && me.is_published && !me.is_paused;
+    b.textContent = on ? 'Unpublish' : 'Publish my profile';
+    b.classList.toggle('danger', !!on);
+    b.classList.toggle('go', !on);
   }
 
   // Published with nothing in it is worse than unpublished — carriers waste a
@@ -73,11 +93,25 @@
     var gaps = [];
     if (!A.one('#p-first').value.trim() || !A.one('#p-last').value.trim()) gaps.push('your name');
     if (!A.one('#p-phone').value.trim()) gaps.push('a phone number');
+    if (!chipsGet('#p-category').length) gaps.push('your category');
+    if (months() == null) gaps.push('your experience');
     if (!A.one('#p-city').value.trim() || !A.one('#p-state').value.trim()) gaps.push('city and state');
-    if (A.one('#p-exp').value === '') gaps.push('years of experience');
-    if (!A.one('#p-category').value) gaps.push('what you are looking for');
     if (!chipsGet('#p-equipment').length) gaps.push('at least one equipment type');
+    if (!A.one('#p-terms').checked) gaps.push('your agreement to the Terms of use');
     return gaps;
+  }
+  var STEPS = 7;   // how many things missing() can name
+
+  // The top of the page and the preview follow the form as it is filled in.
+  function live() {
+    var left = missing().length, pct = Math.round((STEPS - left) / STEPS * 100);
+    A.one('#meter i').style.width = pct + '%';
+    A.one('#meter').setAttribute('aria-valuenow', pct);
+    A.one('#meter-n').textContent = left ? 'Profile ' + pct + '% ready' : 'Ready for carriers';
+    A.one('#meter-of').textContent = left ? left + ' to go' : '';
+    var first = A.one('#p-first').value.trim();
+    A.one('#hero-name').textContent = first ? first + '’s driver profile' : 'Build your driver profile';
+    A.one('#preview').innerHTML = '<div class="dcard">' + A.driverTop(collect(), labels) + '</div>';
   }
 
   function collect() {
@@ -91,15 +125,16 @@
       email:          A.one('#p-email').value.trim() || null,
       city:           A.one('#p-city').value.trim() || null,
       state:          A.one('#p-state').value.trim().toUpperCase() || null,
-      years_exp:      A.one('#p-exp').value === '' ? null : Number(A.one('#p-exp').value),
-      cdl_class:      A.one('#p-class').value || null,
-      category:       A.one('#p-category').value || null,
+      exp_months:     months(),
+      categories:     chipsGet('#p-category'),
       desired_pay:    A.one('#p-pay').value.trim() || null,
       available_from: A.one('#p-available').value || null,
       sap_status:     A.one('#p-sap').checked,
       equipment:      chipsGet('#p-equipment'),
       routes:         chipsGet('#p-routes'),
-      endorsements:   chipsGet('#p-endorsements')
+      endorsements:   chipsGet('#p-endorsements'),
+      email_alerts:   A.one('#p-alerts').checked,
+      terms_version:  A.one('#p-terms').checked ? TERMS : (me && me.terms_version) || null
     };
   }
 
@@ -113,9 +148,29 @@
       if (r.error) throw r.error;
       me = r.data;
       publishButton();
+      terms();
+      strip();
       return me;
     });
   }
+
+  // SAP is a category and a box of its own. They are one fact, so ticking
+  // either ticks the other.
+  A.one('#f-profile').addEventListener('change', function (e) {
+    var chip = A.one('#p-category input[value="sap"]'), box = A.one('#p-sap');
+    if (chip && e.target === box) chip.checked = box.checked;
+    if (e.target === chip) box.checked = chip.checked;
+    live();
+  });
+  A.one('#f-profile').addEventListener('input', live);
+  // 14 months is a fair thing to type. Show it as 1 year 2 months.
+  A.one('#p-exp-m').addEventListener('blur', function () {
+    var t = months();
+    if (t == null || Number(this.value) < 12) return;
+    A.one('#p-exp-y').value = Math.floor(t / 12);
+    this.value = t % 12;
+    live();
+  });
 
   A.one('#f-profile').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -155,9 +210,9 @@
 
   A.one('#p-publish').addEventListener('click', function () {
     var btn = this;
-    var live = me && me.is_published && !me.is_paused;
+    var on = me && me.is_published && !me.is_paused;
 
-    if (!live) {
+    if (!on) {
       var gaps = missing();
       if (gaps.length) {
         A.say('#profile-msg', 'Add ' + gaps.join(', ') + ' before publishing.', 'warn');
@@ -166,13 +221,12 @@
     }
     A.busy(btn, true);
     A.say('#profile-msg', '');
-    save({ is_published: !live, is_paused: false }).then(function () {
+    save({ is_published: !on, is_paused: false }).then(function () {
       A.busy(btn, false);
-      A.say('#profile-msg', live
+      A.say('#profile-msg', on
         ? 'Your profile is hidden. Carriers can no longer find you.'
         : 'You are on the board. Carriers can see your experience and equipment — not your name.',
-        live ? 'warn' : 'ok');
-      strip();
+        on ? 'warn' : 'ok');
     }).catch(function (err) {
       A.busy(btn, false);
       A.say('#profile-msg', A.clean(err), 'bad');
@@ -184,7 +238,7 @@
   function strip() {
     var host = A.one('#status-strip');
     if (!me) {
-      host.innerHTML = '<div class="note">Fill this in and publish to start showing up in carrier searches.</div>';
+      host.innerHTML = '';
       return;
     }
     if (!me.is_published || me.is_paused) {
@@ -379,18 +433,16 @@
 
     return Promise.all([
       sb.from('driver_profiles').select('*').eq('user_id', A.user.id).maybeSingle(),
-      sb.from('price_table').select('category, label, credits').order('sort')
+      sb.from('price_table').select('category, label').order('sort')
     ]).then(function (res) {
       if (res[0].error) throw res[0].error;
       me = res[0].data;
-      prices = (res[1].data) || [];
-
-      A.one('#p-category').innerHTML = '<option value="">Select</option>' +
-        prices.map(function (p) {
-          return '<option value="' + A.esc(p.category) + '">' + A.esc(p.label || A.title(p.category)) + '</option>';
-        }).join('');
+      var cats = res[1].data || [];
+      cats.forEach(function (c) { labels[c.category] = c.label; });
+      chips('#p-category', cats.map(function (c) { return c.category; }), 'cat', labels);
 
       paint();
+      live();
       return loadCdl().then(requests);
     }).then(function () {
       // Carriers only see drivers active in the last 60 days, so opening the

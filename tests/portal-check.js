@@ -47,14 +47,17 @@ const DRIVER_DATA = {
     driver_profiles: [{
       id: 'dddd', user_id: DRIVER_UID, first_name: 'John', last_name: 'Driver',
       full_name: 'John Driver', phone: '+1-555-0100', email: 'john@example.com',
-      city: 'Columbus', state: 'OH', years_exp: 3, cdl_class: 'A',
-      category: 'company_driver', equipment: ['Dry Van', 'Reefer'], routes: ['OTR'],
+      city: 'Columbus', state: 'OH', years_exp: 3, exp_months: 38, cdl_class: 'A',
+      category: 'company_driver', categories: ['company_driver'], terms_version: '2026-12-28',
+      terms_accepted_at: '2026-12-28T10:00:00Z', email_alerts: true, equipment: ['Dry Van', 'Reefer'], routes: ['OTR'],
       endorsements: ['Hazmat'], sap_status: false, desired_pay: '$0.65/mi',
       available_from: '2027-01-15', is_published: true, is_paused: false,
       last_active_at: new Date().toISOString()
     }],
     price_table: [
-      { category: 'sap_local', label: 'SAP / local / no experience', credits: 30 },
+      { category: 'sap', label: 'SAP', credits: 30 },
+      { category: 'no_experience', label: 'No experience', credits: 30 },
+      { category: 'local', label: 'Local', credits: 30 },
       { category: 'company_driver', label: 'Company driver, 2+ years', credits: 60 },
       { category: 'lease', label: 'Lease operator', credits: 75 },
       { category: 'owner_operator', label: 'Owner-operator', credits: 100 }
@@ -92,7 +95,7 @@ const CARRIER_DATA = {
         in_contact: false },
       { id: 'd2', city: 'Tulsa', state: 'OK', years_exp: 1.5, cdl_class: 'A',
         equipment: ['Flatbed'], routes: ['Regional'], endorsements: [],
-        category: 'sap_local', sap_status: true, desired_pay: '$0.58/mi',
+        category: 'sap', categories: ['sap', 'local'], exp_months: 18, sap_status: true, desired_pay: '$0.58/mi',
         available_from: null, last_active_at: new Date(Date.now() - 3 * 864e5).toISOString(),
         in_contact: false },
       { id: 'd3', city: 'Dallas', state: 'TX', years_exp: 8, cdl_class: 'A',
@@ -129,7 +132,9 @@ const CARRIER_DATA = {
   },
   rpc: {
     category_supply: [
-      { category: 'sap_local', label: 'SAP / local / no experience', credits: 30, available: 4 },
+      { category: 'sap', label: 'SAP', credits: 30, available: 4 },
+      { category: 'no_experience', label: 'No experience', credits: 30, available: 0 },
+      { category: 'local', label: 'Local', credits: 30, available: 2 },
       { category: 'company_driver', label: 'Company driver, 2+ years', credits: 60, available: 11 },
       { category: 'lease', label: 'Lease operator', credits: 75, available: 1 },
       { category: 'owner_operator', label: 'Owner-operator', credits: 100, available: 3 }
@@ -183,6 +188,32 @@ const CARRIER_DATA = {
     r.push({ ok: eqChecked.includes('Dry Van') && eqChecked.includes('Reefer'),
              msg: `equipment chips restored: ${eqChecked.join(', ')}` });
 
+    const typed = [await page.inputValue('#p-exp-y'), await page.inputValue('#p-exp-m')].join(' years ');
+    r.push({ ok: typed === '3 years 2', msg: `38 months shown as ${typed} months` });
+
+    await page.click('#p-category .chip:has(input[value="local"])');
+    await page.check('#p-sap');
+    const cats = await page.$$eval('#p-category input:checked', n => n.map(x => x.value));
+    r.push({ ok: cats.join() === 'sap,local,company_driver', msg: `several categories, and the SAP box ticks the SAP one (${cats.join(', ')})` });
+
+    const preview = await page.textContent('#preview');
+    r.push({ ok: /3 yr 2 mo/.test(preview) && /SAP/.test(preview) && !/John|0100/.test(preview),
+             msg: 'preview follows the form and shows no name or phone' });
+
+    const body = await page.textContent('#f-profile');
+    const terms = await page.$eval('#f-profile a[href$="terms.html"]', a => a.target);
+    r.push({ ok: !/Conestoga|Hotshot|CDL class|TWIC|Doubles/.test(body) && terms === '_blank',
+             msg: 'retired choices are gone, and the terms open in a new tab' });
+
+    const under = await page.$eval('#p-alerts', (a) => !!(a.compareDocumentPosition(document.querySelector('#p-save')) & 4));
+    r.push({ ok: under, msg: 'the email box comes before Save' });
+
+    const was = await page.getAttribute('html', 'data-theme');
+    await page.click('#theme-btn');
+    const now = await page.getAttribute('html', 'data-theme');
+    r.push({ ok: was !== now && await page.evaluate(() => localStorage.getItem('usr-theme')) === now,
+             msg: `day and night button switches and is remembered (${was} to ${now})` });
+
     const pubLabel = await page.textContent('#p-publish');
     r.push({ ok: /Unpublish/.test(pubLabel), msg: `publish button reflects live state ("${pubLabel.trim()}")` });
 
@@ -225,11 +256,12 @@ const CARRIER_DATA = {
 
     const supply = await page.textContent('#supply');
     const counts = await page.$$eval('#supply .pc', n => n.map(x => x.textContent));
-    r.push({ ok: /High demand/.test(supply) && counts.join(',') === '4,11,1,3',
+    r.push({ ok: /High demand/.test(supply) && counts.join(',') === '4,0,2,11,1,3',
              msg: `live counts per category (${counts.join(', ')}) with the SAP demand label` });
 
     const results = await page.textContent('#results');
     r.push({ ok: /Columbus, OH/.test(results), msg: 'driver cards render from driver_search' });
+    r.push({ ok: /1 yr 6 mo/.test(results), msg: 'experience shown in years and months' });
     r.push({ ok: /In contact with another carrier/.test(results),
              msg: 'locked driver shows no Request button' });
     r.push({ ok: !/John|555-0100|john@example/.test(results),

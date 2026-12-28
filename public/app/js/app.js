@@ -78,6 +78,33 @@
         { year: 'numeric', month: 'short', day: 'numeric' });
     },
 
+    // "1 yr 2 mo". Falls back to years for a row that has no months.
+    exp: function (d) {
+      var m = d.exp_months != null ? d.exp_months
+            : d.years_exp != null ? Math.round(d.years_exp * 12) : null;
+      if (m == null) return '—';
+      if (!m) return 'No experience';
+      return [m >= 12 ? Math.floor(m / 12) + ' yr' : '', m % 12 ? m % 12 + ' mo' : ''].filter(Boolean).join(' ');
+    },
+
+    // One driver as a carrier sees them. The driver's own preview uses the
+    // same function, so it cannot promise something different.
+    driverTop: function (d, labels) {
+      function tags(list, c) {
+        return (list || []).map(function (t) { return '<span class="tag ' + c + '">' + A.esc(t) + '</span>'; }).join('');
+      }
+      var cats = (d.categories && d.categories.length ? d.categories : d.category ? [d.category] : [])
+        .map(function (c) { return labels[c] || A.title(c); });
+      if (d.sap_status && cats.indexOf(labels.sap || 'Sap') === -1) cats.unshift('SAP');
+      var meta = tags(cats, 'c-amber') + tags(d.equipment, 'c-teal') + tags(d.routes, 'c-blue') + tags(d.endorsements, 'c-coral');
+      return '<div class="top">' +
+          '<span class="exp">' + A.esc(A.exp(d)) + '</span>' +
+          '<span class="loc">' + A.esc([d.city, d.state].filter(Boolean).join(', ') || 'Location not given') + '</span>' +
+          '<span class="tag">CDL-A</span>' +
+          (d.desired_pay ? '<span class="pay">' + A.esc(d.desired_pay) + '</span>' : '') +
+        '</div>' + (meta ? '<div class="meta">' + meta + '</div>' : '');
+    },
+
     title: function (s) {
       return String(s || '').replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
     },

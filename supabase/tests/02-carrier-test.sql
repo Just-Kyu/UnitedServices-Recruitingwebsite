@@ -109,6 +109,6 @@ end $$;
 insert into auth.users (id) values ('bb000000-0000-0000-0000-000000000001');
 insert into profiles (id,role) values ('bb000000-0000-0000-0000-000000000001','driver');
 insert into driver_profiles (user_id, first_name, last_name, city, state, years_exp, category, sap_status, is_published)
-values ('bb000000-0000-0000-0000-000000000001','Sam','Sap','Tulsa','OK',2,'sap_local',true,true);
+values ('bb000000-0000-0000-0000-000000000001','Sam','Sap','Tulsa','OK',2,'local',true,true);
 set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
 select category, credits, available from category_supply();

@@ -5,11 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Driver portal — United Services</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0B111C">
 <meta name="color-scheme" content="dark">
+<script src="js/theme.js?v=1"></script>
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=15">
-<link rel="stylesheet" href="app.css?v=17">
+<link rel="stylesheet" href="app.css?v=18">
 </head>
 <body class="app" data-band="ink">
 
@@ -32,108 +36,153 @@
 
   <!-- ─────────────────────────── PROFILE ─────────────────────────── -->
   <section class="panel" id="panel-profile" role="tabpanel">
+    <div class="hero">
+      <div>
+        <h1 id="hero-name">Build your driver profile</h1>
+        <p>Carriers search by your experience, category and equipment. Your name, phone and
+           email stay hidden until you say yes and they pay.</p>
+      </div>
+      <div>
+        <div class="meter-l"><span id="meter-n"></span><span id="meter-of"></span></div>
+        <div class="meter" id="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Profile complete"><i></i></div>
+      </div>
+    </div>
     <div id="status-strip"></div>
 
-    <div class="card" style="margin-top:14px">
-      <div class="card-h">
-        <div>
-          <h2>What carriers can see for free</h2>
-          <p class="lede">None of this identifies you. Your name, phone and email stay hidden
-             until a carrier has checked your record and paid to reach you.</p>
-        </div>
-      </div>
-
+    <div class="with-side">
       <form id="f-profile">
-        <div class="row c2">
-          <label class="field"><span>First name</span>
-            <input id="p-first" autocomplete="given-name" placeholder="Required before publishing">
-          </label>
-          <label class="field"><span>Last name</span>
-            <input id="p-last" autocomplete="family-name" placeholder="Required before publishing">
-          </label>
-        </div>
-        <p class="hint">Your name is released at step&nbsp;2, with your permission, because
-           PSP and MVR checks cannot be run without it. Never before.</p>
 
-        <div class="row c2">
-          <label class="field"><span>Phone</span>
-            <input id="p-phone" type="tel" autocomplete="tel" placeholder="(555) 555-0100">
-          </label>
-          <label class="field"><span>Email for carriers</span>
-            <input id="p-email" type="email" autocomplete="email" placeholder="you@email.com">
-          </label>
-        </div>
-        <p class="hint">Released only after a carrier pays. We put the phone number first —
-           carriers are told to call, not to wait for a reply here.</p>
-
-        <div class="row c3">
-          <label class="field"><span>City</span>
-            <input id="p-city" placeholder="Columbus">
-          </label>
-          <label class="field"><span>State</span>
-            <input id="p-state" maxlength="2" placeholder="OH" style="text-transform:uppercase">
-          </label>
-          <label class="field"><span>Years of experience</span>
-            <input id="p-exp" type="number" min="0" max="60" step="0.5" placeholder="3">
-          </label>
+        <div class="card c-blue">
+          <div class="card-h">
+            <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg></span>
+            <div>
+              <h2>About you</h2>
+              <p class="lede">Hidden from carriers. Your name is shared only with a carrier you approve,
+                 because PSP and MVR checks need it. Your phone and email only after that carrier pays.</p>
+            </div>
+          </div>
+          <div class="row c2">
+            <label class="field"><span>First name</span>
+              <input id="p-first" autocomplete="given-name">
+            </label>
+            <label class="field"><span>Last name</span>
+              <input id="p-last" autocomplete="family-name">
+            </label>
+          </div>
+          <div class="row c2">
+            <label class="field"><span>Phone</span>
+              <input id="p-phone" type="tel" autocomplete="tel" placeholder="(555) 555-0100">
+            </label>
+            <label class="field"><span>Email for carriers</span>
+              <input id="p-email" type="email" autocomplete="email" placeholder="you@email.com">
+            </label>
+          </div>
+          <p class="hint">Carriers are told to call you first, not to wait for a reply here.</p>
         </div>
 
-        <div class="row c2">
-          <label class="field"><span>CDL class</span>
-            <select id="p-class">
-              <option value="">Select</option>
-              <option>A</option><option>B</option><option>C</option>
-            </select>
+        <div class="card c-amber">
+          <div class="card-h">
+            <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M3.3 10.5h6.4M14.3 10.5h6.4M12 14.6V21"/></svg></span>
+            <div>
+              <h2 id="cat-h">Which category are you in?</h2>
+              <p class="lede">Choose all that fit. Carriers can see this for free.</p>
+            </div>
+          </div>
+          <div class="chips big" id="p-category" role="group" aria-labelledby="cat-h" style="margin-top:16px"></div>
+
+          <label class="check box c-amber">
+            <input type="checkbox" id="p-sap">
+            <span><b>I'm an SAP driver</b> (return-to-duty process)
+              <i class="hint">Many carriers look for SAP drivers, so this helps them find you.</i>
+            </span>
           </label>
-          <label class="field"><span>What are you looking for</span>
-            <select id="p-category">
-              <option value="">Select</option>
-            </select>
-          </label>
-        </div>
-        <p class="hint" id="cat-hint"></p>
 
-        <label class="field" style="margin-bottom:0"><span>Equipment you run</span></label>
-        <div class="chips" id="p-equipment"></div>
-
-        <label class="field" style="margin-bottom:0"><span>Routes you want</span></label>
-        <div class="chips" id="p-routes"></div>
-
-        <label class="field" style="margin-bottom:0"><span>Endorsements</span></label>
-        <div class="chips" id="p-endorsements"></div>
-
-        <div class="row c2">
-          <label class="field"><span>Pay you're looking for</span>
-            <input id="p-pay" placeholder="$0.65/mi, or 28%" maxlength="40">
-          </label>
-          <label class="field"><span>Available from</span>
-            <input id="p-available" type="date">
-          </label>
-        </div>
-
-        <label class="check">
-          <input type="checkbox" id="p-sap">
-          <span>I'm an SAP driver (return-to-duty process)
-            <br><em style="color:var(--fg-faint);font-style:normal;font-size:12.5px">
-            Carriers filter for this deliberately — demand is high and it is not a disadvantage here.</em>
-          </span>
-        </label>
-
-        <div id="profile-msg"></div>
-        <div class="btn-row">
-          <button class="b" id="p-save" type="submit">Save profile</button>
-          <button class="b ghost" id="p-publish" type="button"></button>
+          <fieldset class="field">
+            <legend>Class A driving experience</legend>
+            <div class="units">
+              <label class="unit"><input id="p-exp-y" inputmode="numeric" maxlength="2" placeholder="1" aria-label="Years of experience"><em>years</em></label>
+              <label class="unit"><input id="p-exp-m" inputmode="numeric" maxlength="2" placeholder="2" aria-label="Extra months of experience"><em>months</em></label>
+            </div>
+          </fieldset>
+          <div class="row city">
+            <label class="field"><span>City</span>
+              <input id="p-city" placeholder="Columbus">
+            </label>
+            <label class="field"><span>State</span>
+              <input id="p-state" maxlength="2" placeholder="OH" style="text-transform:uppercase">
+            </label>
+          </div>
         </div>
 
-        <label class="check" style="margin-top:16px">
-          <input type="checkbox" id="p-alerts" checked>
-          <span>Email me when a carrier asks for my CDL details.
-            <i class="hint">We will not email you if you were just here — only if
-            you have been away and would otherwise miss it. You are always told
-            when a carrier pays for your contact details, whatever this is set
-            to.</i></span>
-        </label>
+        <div class="card c-teal">
+          <div class="card-h">
+            <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 6h11.5v10.5H2.5zM14 9.5h4l3.5 3.6v3.4H14z"/><circle cx="7" cy="17.5" r="2"/><circle cx="17.5" cy="17.5" r="2"/></svg></span>
+            <div>
+              <h2>Your truck and routes</h2>
+              <p class="lede">Class A only. Carriers can see this for free.</p>
+            </div>
+          </div>
+          <span class="lbl" id="eq-l">Equipment you run</span>
+          <div class="chips" id="p-equipment" role="group" aria-labelledby="eq-l"></div>
+          <span class="lbl" id="rt-l">Routes you want</span>
+          <div class="chips" id="p-routes" role="group" aria-labelledby="rt-l"></div>
+          <span class="lbl" id="en-l">Endorsement</span>
+          <div class="chips" id="p-endorsements" role="group" aria-labelledby="en-l"></div>
+        </div>
+
+        <div class="card c-coral">
+          <div class="card-h">
+            <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.7c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .8-3 2.3 0 3.2 6.2 1.6 6.2 4.9 0 1.5-1.4 2.4-3.2 2.4-1.5 0-2.7-.6-3.3-1.7M12 5.5v13"/></svg></span>
+            <div>
+              <h2>Pay and start date</h2>
+              <p class="lede">Optional. Carriers can see this for free.</p>
+            </div>
+          </div>
+          <div class="row c2">
+            <label class="field"><span>Pay you're looking for</span>
+              <input id="p-pay" placeholder="$0.65/mi, or 28%" maxlength="40">
+            </label>
+            <label class="field"><span>Available from</span>
+              <input id="p-available" type="date">
+            </label>
+          </div>
+        </div>
+
+        <div class="card c-blue">
+          <div class="card-h">
+            <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4.5c4-2.2 7 2 13 0v9c-6 2-9-2.2-13 0"/></svg></span>
+            <div>
+              <h2>Save and publish</h2>
+              <p class="lede">Save any time. Carriers find you only after you publish.</p>
+            </div>
+          </div>
+          <label class="check">
+            <input type="checkbox" id="p-alerts" checked>
+            <span>Email me when a carrier asks for my CDL details
+              <i class="hint">Only if you have been away and would miss it. When a carrier pays for your
+              contact details, we always tell you.</i></span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="p-terms">
+            <span>I agree to the <a href="../terms.html" target="_blank" rel="noopener">Terms of use</a>
+              <i class="hint" id="terms-when">Needed before you can publish.</i></span>
+          </label>
+
+          <div id="profile-msg" role="status"></div>
+          <div class="btn-row">
+            <button class="b" id="p-save" type="submit">Save profile</button>
+            <button class="b go" id="p-publish" type="button">Publish my profile</button>
+          </div>
+        </div>
       </form>
+
+      <aside class="side" aria-labelledby="pv-h">
+        <div class="card">
+          <h2 id="pv-h">What carriers see</h2>
+          <p class="lede">Updates as you fill in the form. Your name and number are not on it.</p>
+          <div id="preview"></div>
+        </div>
+      </aside>
     </div>
   </section>
 
@@ -200,9 +249,15 @@
 
 </main>
 
+<footer class="foot-links">
+  <a href="../terms.html">Terms of use</a>
+  <a href="../privacy.html">Privacy policy</a>
+  <a href="mailto:recruiting@us-unitedservices.com">recruiting@us-unitedservices.com</a>
+</footer>
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="../js/config.js?v=15"></script>
-<script src="js/app.js?v=16"></script>
-<script src="js/driver.js?v=16"></script>
+<script src="js/app.js?v=17"></script>
+<script src="js/driver.js?v=17"></script>
 </body>
 </html>
