@@ -203,7 +203,8 @@ async function mailRun() {
   await step('an unconfirmed company sees no names, phones or emails', async () => { const t = await car.content(); need(!/Dan|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
   await step('cannot buy credits or unlock before verifying', async () => { await tab(car, 'credits'); await car.click('[data-pack="starter_60"]'); await sees(car, '#pack-msg', /verify your company/); });
   await step('verification code goes to the FMCSA address; wrong refused, right accepted', async () => {
-    await car.click('#v-send'); await sees(car, '#v-msg', /code sent to o/); const m = lastMail('owner@acme.com'); need(m, 'no email to the FMCSA address');
+    await sees(car, '#v-send', /^send code to owner@acme\.com$/);
+    await car.click('#v-send'); await sees(car, '#v-msg', /code sent to owner@acme\.com/); const m = lastMail('owner@acme.com'); need(m, 'no email to the FMCSA address');
     await car.fill('#v-code', '000000'); await car.click('#v-check'); await sees(car, '#v-msg', /code is not right/); const [g] = await S.sql(`select attempts from carrier_verifications order by created_at desc limit 1`); need(g.attempts === 1, 'wrong guess not counted'); await car.fill('#v-code', /\d{6}/.exec(m.subject)[0]); await car.click('#v-check');
     await car.waitForFunction(() => !document.querySelector('#verify-banner').innerText);
   });
@@ -212,7 +213,7 @@ async function mailRun() {
   await step('registered while FMCSA was down: asked again later, named, and the code arrives', async () => {
     const p = await person(); await signUp(p, 'ann@late.com', 'carrier'); S.world.fmcsaDown = true; await p.fill('#o-usdot', '3333'); await p.click('#o-look'); await p.click('#o-anyway');
     await sees(p, '#verify-banner', /confirm you are USDOT 3333[\s\S]*FMCSA is not answering/); await p.click('#v-send'); await sees(p, '#v-msg', /FMCSA is not answering right now/); need(!lastMail('boss@late.com'), 'mail sent with no address');
-    S.world.fmcsaDown = false; S.world.fmcsaShaky = 2; await p.reload(); await sees(p, '#verify-banner', /confirm you are LATE FREIGHT LLC[\s\S]*code goes to b/); S.world.fmcsaShaky = 0; need(!/boss@late/i.test(await p.innerText('body')), 'full email shown');
+    S.world.fmcsaDown = false; S.world.fmcsaShaky = 2; await p.reload(); await sees(p, '#verify-banner', /confirm you are LATE FREIGHT LLC[\s\S]*code goes to b/); S.world.fmcsaShaky = 0; await sees(p, '#v-send', /^send code to boss@late\.com$/);
     await p.click('#v-send'); await sees(p, '#v-msg', /code sent to b/); need(lastMail('boss@late.com'), 'no email to the FMCSA address'); await p.context().close();
   });
   await step('the send button alone also recovers a company saved without its record', async () => {
