@@ -57,8 +57,7 @@ for (const k of ['contact_prompt', 'contact_prompt_last']) {
 const req = render('cdl_requested', CASES.cdl_requested, env).text;
 check('CDL request says what is shared', /CDL number, date of birth/.test(req));
 check('CDL request says what is NOT shared',
-  /do NOT get your name,\s*\n?phone number or email/.test(req.replace(/\s+/g, ' ')) ||
-  /NOT get your name, phone number or email/.test(req.replace(/\s+/g, ' ')));
+  /do NOT get your phone number or email/.test(req.replace(/\s+/g, ' ')));
 check('CDL request names the verified status',
   /This company is verified/.test(req));
 const unver = render('cdl_requested',

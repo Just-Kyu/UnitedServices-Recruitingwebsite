@@ -15,6 +15,8 @@
  * Public settings are in functions/api/[[path]].js.
  */
 
+import { makeKeys, push } from './push.js';
+
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 function json(body, status = 200) {
@@ -593,6 +595,78 @@ ${SIGNOFF}`
     };
   }
 
+  if (kind === 'offer_interest') {
+    return {
+      subject: `A driver is interested in "${p.offer}"`,
+      text:
+`A Class A driver${p.driver ? ` in ${p.driver}` : ''} pressed "I'm interested" on your offer
+"${p.offer}".${p.fit ? ` They match ${p.fit} of the 10 points in it.` : ''}
+
+Look at their card and ask for their CDL. Asking is free:
+${link(env, '/app/carrier.html#offers')}
+
+Choose which emails you get:
+${link(env, '/app/carrier.html#settings')}
+
+${SIGNOFF}`
+    };
+  }
+
+  if (kind === 'chat_message') {
+    const page = p.to === 'carrier' ? '/app/carrier.html' : '/app/driver.html';
+    return {
+      subject: `New message from ${p.from || 'United Services'}`,
+      text:
+`${p.from || 'Someone'} sent you a message on United Services.
+
+Read it and answer:
+${link(env, page + '#chat')}
+
+You get one email like this until you have read it, not one per message.
+Turn these emails off here:
+${link(env, page + '#settings')}
+
+${SIGNOFF}`
+    };
+  }
+
+  if (kind === 'marked_hired') {
+    return {
+      subject: `${who} marked you as hired`,
+      text:
+`${p.driver_name ? p.driver_name + ',' : 'Hello,'}
+
+${who} told us they hired you. Congratulations.
+
+If that is right, take your profile off the board so other companies stop
+asking. You can publish it again any time:
+${link(env, '/app/driver.html#profile')}
+
+If it is not right, reply to this email and tell us.
+
+${SIGNOFF}`
+    };
+  }
+
+  if (kind === 'search_hit') {
+    const n = Number(p.count) || 1;
+    return {
+      subject: `${n} new driver${n === 1 ? '' : 's'} for "${p.search}"`,
+      text:
+`${n} new driver${n === 1 ? ' matches' : 's match'} your saved search "${p.search}":
+
+${(p.who || []).map((w) => '- ' + w).join('\n')}${n > 3 ? `\n- and ${n - 3} more` : ''}
+
+See ${n === 1 ? 'the card' : 'the cards'}:
+${link(env, '/app/carrier.html#find')}
+
+We send at most one of these a day for each search. To stop, remove the saved
+search on that page.
+
+${SIGNOFF}`
+    };
+  }
+
   if (kind === 'contact_prompt' || kind === 'contact_prompt_last') {
     const last = kind === 'contact_prompt_last';
     return {
@@ -629,6 +703,61 @@ async function sendMail(env, to, subject, text) {
   if (!res.ok) throw new Error((await res.text()).slice(0, 300));
 }
 
+/* ─────────────────── phone notifications ─────────────────── */
+
+// The same events as the emails, in a line. Where it opens decides the page.
+function brief(kind, p) {
+  const who = p.carrier || 'A company', D = '/app/driver', C = '/app/carrier';
+  return {
+    cdl_requested: ['CDL request', `${who} is asking for your CDL details.`, D + '#requests'],
+    cdl_approved: ['Request approved', 'A driver approved your CDL request.', C + '#hiring'],
+    cdl_declined: ['Request declined', 'A driver declined your CDL request.', C + '#hiring'],
+    contact_unlocked: ['Expect a call', `${who} now has your phone number.`, D + '#start'],
+    no_contact_refunded: ['Check your phone number', `${who} could not reach you.`, D + '#profile'],
+    contact_prompt: ['Did you reach the driver?', 'Answer within 48 hours to keep them on hold.', C + '#hiring'],
+    contact_prompt_last: ['Last reminder', 'Answer now, or the driver goes back on the board.', C + '#hiring'],
+    offer_interest: ['A driver is interested', `Someone wants your offer "${p.offer}".`, C + '#offers'],
+    chat_message: ['New message', `${p.from || 'Someone'} wrote to you.`, (p.to === 'carrier' ? C : D) + '#chat'],
+    marked_hired: ['Congratulations', `${who} marked you as hired.`, D + '#start'],
+    search_hit: ['New driver', `${p.count} new for "${p.search}".`, C + '#find']
+  }[kind];
+}
+
+// Made on first use and kept in the database, so there is no key to set up.
+async function pushKeys(env) {
+  const key = env.SUPABASE_SERVICE_KEY;
+  return (await pg(env, 'push_keys', {}, key)) || pg(env, 'push_keys', { p_new: await makeKeys() }, key);
+}
+
+async function drainPushes(env, limit) {
+  const due = (await pg(env, 'claim_pushes', { p_limit: limit }, env.SUPABASE_SERVICE_KEY)) || [];
+  if (!due.length) return 0;
+  const keys = await pushKeys(env), site = env.SITE_URL || 'https://us-unitedservices.com';
+  let sent = 0;
+  // Ten devices at most in one go: Cloudflare allows 50 calls per request.
+  await Promise.all(due.slice(0, 10).map(async (d) => {
+    const b = brief(d.kind, d.payload || {});
+    if (!b) return;
+    const r = await push(d, { title: b[0], body: b[1], url: b[2], tag: d.kind }, keys, site);
+    if (r === 'ok') sent++;
+    if (r === 'gone') await pg(env, 'forget_push', { p_endpoint: d.endpoint }, env.SUPABASE_SERVICE_KEY).catch(() => null);
+  }));
+  return sent;
+}
+
+// GET: the public key a browser needs to subscribe. POST: someone signed in just
+// did something, so send what is waiting now instead of at the next timer.
+async function pushEndpoint(request, env) {
+  if (need(env, ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_KEY'])) return json({ error: 'Not set up yet' }, 503);
+  if (request.method === 'GET') return json({ key: (await pushKeys(env)).pub });
+  if (request.method !== 'POST') return json({ error: 'GET or POST only' }, 405);
+  const token = bearer(request);
+  if (!token) return json({ error: 'Sign in first' }, 401);
+  try { if (!one(await pg(env, 'my_settings', {}, token))) return json({ error: 'Sign in first' }, 401); }
+  catch (e) { return json({ error: e.message }, 401); }
+  return json({ sent: await drainPushes(env, 10) });
+}
+
 async function drain(env, limit) {
   const missing = need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY', 'RESEND_API_KEY', 'MAIL_FROM']);
   if (missing) return { error: `Not configured (missing ${missing.join(', ')})` };
@@ -638,6 +767,8 @@ async function drain(env, limit) {
   // Anything the last run left mid-flight, and the 48-hour reminders.
   await pg(env, 'requeue_stuck_notifications', {}, key).catch(() => null);
   await pg(env, 'queue_contact_reminders', {}, key).catch(() => null);
+  await pg(env, 'queue_search_alerts', {}, key).catch(() => null);
+  const pushed = await drainPushes(env, 6).catch(() => 0);
 
   const due = (await pg(env, 'claim_notifications', { p_limit: limit || 25 }, key)) || [];
   let sent = 0, failed = 0, unknown = 0;
@@ -661,7 +792,7 @@ async function drain(env, limit) {
         { p_id: n.id, p_ok: false, p_error: e.message }, key).catch(() => null);
     }
   }
-  return { claimed: due.length, sent, failed, unknown };
+  return { claimed: due.length, sent, failed, unknown, pushed };
 }
 
 // Called every five minutes by the database (marketplace-schedule.sql). Guarded
@@ -670,8 +801,9 @@ async function drainEndpoint(request, env) {
   if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
   if (!env.CRON_SECRET) return json({ error: 'CRON_SECRET is not set' }, 503);
   if (bearer(request) !== env.CRON_SECRET) return json({ error: 'Not authorised' }, 401);
-  // Two calls per email plus three. Cloudflare's free plan allows 50 per request.
-  const out = await drain(env, 20);
+  // Two calls per email, up to twenty for phones, and six more. Cloudflare's
+  // free plan allows 50 per request.
+  const out = await drain(env, 12);
   return json(out, out.error ? 503 : 200);
 }
 
@@ -719,6 +851,7 @@ const ROUTES = {
   '/api/usdot': usdot,
   '/api/send-verification': sendVerification,
   '/api/alert-email': alertEmail,
+  '/api/push': pushEndpoint,
   '/api/checkout': checkout,
   '/api/stripe-webhook': stripeWebhook,
   '/api/drain-notifications': drainEndpoint

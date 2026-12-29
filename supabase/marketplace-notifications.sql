@@ -163,8 +163,44 @@ grant execute on function public.issue_alert_code(uuid, text) to service_role;
 -- Enqueueing
 -- ===========================================================================
 
--- Returns whether a row was actually queued, so callers that count do not
--- report work they did not do.
+-- The phones and computers where someone turned notifications on, and what is
+-- waiting to go to them. Browser and phone makers deliver these for free.
+create table if not exists public.push_subscriptions (
+  endpoint   text primary key,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  p256dh     text not null,
+  auth       text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_user_idx on public.push_subscriptions (user_id);
+create table if not exists public.push_outbox (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  kind       text not null,
+  ref_id     uuid,
+  payload    jsonb not null default '{}'::jsonb,
+  send_after timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz
+);
+create unique index if not exists push_outbox_once_idx on public.push_outbox (kind, ref_id) where ref_id is not null;
+alter table public.push_subscriptions enable row level security;
+alter table public.push_outbox        enable row level security;
+revoke all on public.push_subscriptions, public.push_outbox from anon, authenticated;
+
+-- Where someone's email alerts go. Null when they turned them off.
+create or replace function public.alert_address(p_user uuid) returns text
+language sql stable security definer set search_path = public as $$
+  select case when coalesce(d.email_alerts, s.email_alerts, true) then coalesce(s.alert_email, d.email, u.email)::text end
+    from auth.users u
+    left join public.account_settings s on s.user_id = u.id
+    left join public.driver_profiles d on d.user_id = u.id
+   where u.id = p_user;
+$$;
+
+-- Returns whether an email was actually queued, so callers that count do not
+-- report work they did not do. No address means no email, but a phone that
+-- turned notifications on is still told, and told at once.
 create or replace function public.notify_enqueue(
   p_kind text, p_recipient uuid, p_email text, p_ref uuid,
   p_payload jsonb, p_delay interval default '0 minutes', p_quiet boolean default false
@@ -172,6 +208,12 @@ create or replace function public.notify_enqueue(
 language plpgsql security definer set search_path = public as $$
 declare v int;
 begin
+  insert into public.push_outbox (user_id, kind, ref_id, payload, send_after)
+  select p_recipient, p_kind, p_ref, coalesce(p_payload, '{}'::jsonb), now() + case when p_delay > interval '10 minutes' then p_delay else interval '0' end
+   where exists (select 1 from public.push_subscriptions s where s.user_id = p_recipient)
+  on conflict do nothing;
+  if p_email is null then return false; end if;
+
   insert into public.notifications
     (kind, recipient, to_email, ref_id, payload, send_after, quiet_if_active)
   values (p_kind, p_recipient,
@@ -194,13 +236,14 @@ begin
     from public.driver_profiles dp
     left join auth.users u on u.id = dp.user_id
    where dp.id = new.driver_id;
-  if not found or not coalesce(v_d.email_alerts, true) then return new; end if;
+  if not found then return new; end if;
 
   select legal_name, city, state, (status = 'verified') as verified
     into v_c from public.carriers where id = new.carrier_id;
 
   perform public.notify_enqueue(
-    'cdl_requested', v_d.user_id, coalesce(v_d.email, v_d.login_email), new.id,
+    'cdl_requested', v_d.user_id,
+    case when coalesce(v_d.email_alerts, true) then coalesce(v_d.email, v_d.login_email) end, new.id,
     jsonb_build_object(
       'driver_name', v_d.full_name,
       'carrier',     v_c.legal_name,
@@ -231,9 +274,8 @@ begin
     left join public.carrier_users cu on cu.carrier_id = c.id and cu.is_owner
     left join auth.users u on u.id = cu.user_id
    where c.id = new.carrier_id;
-  if v_to is null or not coalesce(
-       (select s.email_alerts from public.account_settings s where s.user_id = v_uid), true)
-  then return new; end if;
+  if not coalesce((select s.email_alerts from public.account_settings s where s.user_id = v_uid), true)
+  then v_to := null; end if;
 
   perform public.notify_enqueue(
     'cdl_' || new.status, v_uid, v_to, new.id,
@@ -298,8 +340,9 @@ create trigger contact_unlocked_notify after insert on public.contact_unlocks
 -- Is this still worth sending? Checked at send time, not enqueue time.
 create or replace function public.notify_relevant(p_kind text, p_ref uuid)
 returns boolean
-language sql stable security definer set search_path = public as $$
-  select case
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return case
     when p_ref is null then true
     -- Don't nag about a request the driver already answered or revoked.
     when p_kind = 'cdl_requested' then exists (
@@ -311,9 +354,12 @@ language sql stable security definer set search_path = public as $$
     when p_kind in ('contact_prompt', 'contact_prompt_last') then exists (
       select 1 from public.contact_unlocks
        where id = p_ref and contact_confirmed_at is null and released_at is null)
+    -- Read already, or no longer interested.
+    when p_kind = 'chat_message' then exists (select 1 from public.messages where id = p_ref and read_at is null)
+    when p_kind = 'offer_interest' then exists (select 1 from public.offer_interest where id = p_ref)
     else true
   end;
-$$;
+end $$;
 
 -- Take up to p_limit due rows and mark them in flight. `skip locked` so two
 -- overlapping drains never send the same mail twice.
@@ -428,6 +474,7 @@ end $$;
 revoke execute on function
   public.notify_enqueue(text, uuid, text, uuid, jsonb, interval, boolean),
   public.notify_relevant(text, uuid),
+  public.alert_address(uuid),
   public.claim_notifications(int),
   public.finish_notification(uuid, boolean, text),
   public.requeue_stuck_notifications(),

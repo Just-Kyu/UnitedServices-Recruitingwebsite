@@ -504,7 +504,9 @@ begin
     'profiles','price_table','credit_packs','fmcsa_census','carriers','carrier_users',
     'carrier_verifications','driver_profiles','driver_cdl','cdl_requests','contact_unlocks',
     'credit_ledger','disputes','support_tickets','intro_claims','app_secrets','app_settings',
-    'audit_log','notifications','account_settings','driver_search','my_cdl_requests']
+    'audit_log','notifications','account_settings','driver_search','my_cdl_requests',
+    'carrier_profiles','carrier_offers','offer_interest','company_cards','driver_views','saved_searches',
+    'messages','push_subscriptions','push_outbox']
   loop
     if to_regclass('public.' || t) is not null then
       execute format('revoke all on public.%I from anon', t);
@@ -527,6 +529,7 @@ create policy member_insert_company_leads on public.company_leads
 -- Own rows, by the policies in marketplace-schema.sql.
 grant insert         on public.profiles        to authenticated;
 grant insert, update on public.driver_profiles to authenticated;
+grant insert, update on public.carrier_profiles, public.carrier_offers to authenticated;
 
 -- Operators, by is_admin() above.
 grant insert, update, delete on public.offers, public.drivers              to authenticated;

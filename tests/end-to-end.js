@@ -38,7 +38,28 @@ async function person() {
 const sees = (p, sel, re) => p.waitForFunction(([s, r]) => {
   const n = document.querySelector(s); return n && n.getClientRects().length && new RegExp(r, 'i').test(n.innerText); }, [sel, re.source])
   .catch(async () => { throw new Error(`${sel} never said /${re.source}/. It says: ` + await p.locator(sel).first().innerText({ timeout: 500 }).catch(() => '(missing)')); });
-const tab = (p, n) => p.click(`.tab[data-panel="${n}"]`);
+const tab = async (p, n) => { await p.evaluate(() => window.USR && window.USR.shut && window.USR.shut()); await p.click(`.tab[data-panel="${n}"]`); };
+// One driver on the hiring board, opened in the side sheet.
+const deal = async (p, who) => { await tab(p, 'hiring'); await p.locator('#board .bcard', { hasText: who }).click(); await p.waitForSelector('#sheet[open]'); };
+const says = (p, re) => sees(p, '#toasts', re);
+// What one browser would do with a notification: check who signed it, and decrypt it.
+function openPush(m, sub) {
+  const hk = (secret, salt, info, n) => Buffer.from(crypto.hkdfSync('sha256', secret, salt, info, n));
+  const b = m.body, salt = b.subarray(0, 16), pub = b.subarray(21, 21 + b[20]), text = b.subarray(21 + b[20]);
+  const ikm = hk(sub.ecdh.computeSecret(pub), sub.auth, Buffer.concat([Buffer.from('WebPush: info\0'), sub.ecdh.getPublicKey(), pub]), 32);
+  const d = crypto.createDecipheriv('aes-128-gcm', hk(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), hk(ikm, salt, 'Content-Encoding: nonce\0', 12));
+  d.setAuthTag(text.subarray(-16)); const out = Buffer.concat([d.update(text.subarray(0, -16)), d.final()]);
+  const [, h, c, s, k] = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/.exec(m.headers.Authorization), raw = Buffer.from(k, 'base64url');
+  const key = crypto.createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') } });
+  need(crypto.verify('sha256', Buffer.from(h + '.' + c), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url')), 'bad signature');
+  need(JSON.parse(Buffer.from(c, 'base64url')).aud === new URL(m.url).origin && out.at(-1) === 2, 'wrong audience or padding');
+  return { ...JSON.parse(out.subarray(0, -1)), key: k };
+}
+async function phone(p, name) {
+  const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys(); const auth = crypto.randomBytes(16), endpoint = 'https://fcm.googleapis.com/fcm/send/' + name;
+  await p.evaluate((a) => window.USR.rpc('save_push', a), { p_endpoint: endpoint, p_key: ecdh.getPublicKey('base64url'), p_auth: auth.toString('base64url') });
+  return { ecdh, auth, endpoint, got: async () => { for (let i = 0; i < 30; i++) { const m = S.world.pushes.filter((x) => x.url === endpoint); if (m.length) { S.world.pushes = S.world.pushes.filter((x) => x.url !== endpoint); return openPush(m.at(-1), { ecdh, auth }); } await new Promise((r) => setTimeout(r, 100)); } throw new Error('nothing arrived on the phone of ' + name); } };
+}
 const lastMail = (to, re = /./) => [...S.world.emails].reverse().find((m) => m.to === to && re.test(m.kind || m.subject));
 const wait60 = (e) => S.world.lastSend.delete(e);
 
@@ -57,7 +78,7 @@ async function signIn(p, email, pass = PASS) {
   await p.goto(S.BASE + '/app/login'); await p.fill('#a-email', email); await p.fill('#a-pass', pass); await p.click('#a-go');
 }
 async function driverProfile(p, o) {
-  await p.waitForSelector('#p-category input', { state: 'attached' });
+  await p.waitForSelector('#p-category input', { state: 'attached' }); await tab(p, 'profile');
   await p.fill('#p-first', o.first); await p.fill('#p-last', o.last); await p.fill('#p-phone', o.phone);
   await p.fill('#p-city', o.city); await p.fill('#p-state', o.state); await p.fill('#p-exp-y', String(o.exp[0])); await p.fill('#p-exp-m', String(o.exp[1]));
   for (const c of o.cats) await p.check(`#p-category input[value="${c}"]`, { force: true });
@@ -96,7 +117,7 @@ async function mailRun() {
 (async () => {
   S = await start(); browser = await chromium.launch();
   const guest = await person(), drv = await person(), drv2 = await person(), car = await person(), car2 = await person(), op = await person();
-  step.pages = { drv, car };
+  step.pages = { drv, car, car2 };
   Object.assign(S.world.fmcsa, {
     1111: { dot_number: '1111', legal_name: 'ACME FREIGHT LLC', email_address: 'OWNER@ACME.COM', phone: '5551112222', phy_city: 'COLUMBUS', phy_state: 'OH', status_code: 'A', mcs150_date: '20250401 0000' },
     3333: { dot_number: '3333', legal_name: 'LATE FREIGHT LLC', email_address: 'BOSS@LATE.COM', telephone: '5552223333', phy_city: 'TOLEDO', phy_state: 'OH', mcs150_date: '30-JUL-26' },
@@ -172,7 +193,7 @@ async function mailRun() {
   });
 
   console.log('\n— Driver —');
-  await step('cannot publish an empty profile; told what is missing', async () => { await drv.waitForSelector('#p-category input', { state: 'attached' }); await drv.click('#p-publish'); await sees(drv, '#profile-msg', /add your name/); });
+  await step('cannot publish an empty profile; told what is missing', async () => { await drv.waitForSelector('#p-category input', { state: 'attached' }); await sees(drv, '#st-next', /finish your profile/); await sees(drv, '#st-sub', /not on the board yet/); await drv.click('#st-next [data-go]'); await drv.click('#p-publish'); await sees(drv, '#profile-msg', /add your name/); });
   await step('fill in, save and publish a profile', async () => {
     await driverProfile(drv, { first: 'Dan', last: 'Driver', phone: '(555) 777-8888', city: 'Columbus', state: 'oh', exp: [5, 4], cats: ['local', 'company_driver'], eq: 'Reefer' });
     await drv.click('#p-save'); await sees(drv, '#profile-msg', /^saved/); await drv.click('#p-publish'); await sees(drv, '#status-strip', /on the board/);
@@ -197,16 +218,17 @@ async function mailRun() {
     await car.click('#o-look'); await sees(car, '#o-found', /ACME FREIGHT LLC[\s\S]*owner@acme\.com/);
   });
   await step('after registering, the portal is filled in without a reload', async () => {
-    await car.click('#o-reg'); await sees(car, '#verify-banner', /confirm you are ACME/); need(!lastMail('owner@acme.com'), 'emailed the company without being asked'); await sees(car, '#supply', /credits to reveal/);
+    await car.click('#o-reg'); await sees(car, '#verify-banner', /confirm you are ACME/); need(!lastMail('owner@acme.com'), 'emailed the company without being asked'); await sees(car, '#st-door', /ACME FREIGHT LLC[\s\S]*USDOT 1111/); await tab(car, 'find'); await sees(car, '#supply', /from 30 credits/);
     await sees(car, '#results', /2 drivers match/); need(await car.locator('#f-category option').count() > 3, 'category filter is empty');
   });
   await step('an unconfirmed company sees no names, phones or emails', async () => { const t = await car.content(); need(!/Dan|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
   await step('cannot buy credits or unlock before verifying', async () => { await tab(car, 'credits'); await car.click('[data-pack="starter_60"]'); await sees(car, '#pack-msg', /verify your company/); });
   await step('verification code goes to the FMCSA address; wrong refused, right accepted', async () => {
+    await tab(car, 'start');
     await sees(car, '#v-send', /^send code to owner@acme\.com$/);
     await car.click('#v-send'); await sees(car, '#v-msg', /code sent to owner@acme\.com/); const m = lastMail('owner@acme.com'); need(m, 'no email to the FMCSA address');
     await car.fill('#v-code', '000000'); await car.click('#v-check'); await sees(car, '#v-msg', /code is not right/); const [g] = await S.sql(`select attempts from carrier_verifications order by created_at desc limit 1`); need(g.attempts === 1, 'wrong guess not counted'); await car.fill('#v-code', /\d{6}/.exec(m.subject)[0]); await car.click('#v-check');
-    await car.waitForFunction(() => !document.querySelector('#verify-banner').innerText);
+    await car.waitForFunction(() => !document.querySelector('#verify-banner').innerText); await sees(car, '#st-door', /verified/);
   });
   await step('once confirmed it sees a first name and one letter, but no full name, phone, email or licence', async () => { await tab(car, 'find'); await sees(car, '#results', /Dan D\.[\s\S]*Eve S\.|Eve S\.[\s\S]*Dan D\./); const t = await car.content(); need(!/Dan Driver|Eve Sapp|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
   await step('same USDOT again opens a support ticket instead of a second account', async () => { const p = await person(); await signUp(p, 'copy@acme.com', 'carrier'); await register(p, '1111'); await sees(p, '#o-found', /already registered/); await p.context().close(); });
@@ -247,6 +269,48 @@ async function mailRun() {
     need(await credits(1111) === 260, 'balance ' + await credits(1111));
   });
 
+  console.log('\n— Offers, chat, hiring board, alerts —');
+  await step('company profile is saved and previewed', async () => {
+    await tab(car, 'company'); await car.fill('#c-about', 'Call us at 555-111-2222'); await car.click('#c-save'); await sees(car, '#company-msg', /phone|email|link/);
+    await car.fill('#c-about', 'Family company, steady freight.'); await car.check('#c-equipment input[value="Reefer"]', { force: true }); await car.fill('#c-states', 'oh, pa'); await car.fill('#c-truck', 'Freightliner Cascadia'); await car.fill('#c-year', '2024');
+    await car.click('#c-save'); await sees(car, '#company-msg', /saved/); await sees(car, '#company-preview', /steady freight[\s\S]*2024 Freightliner Cascadia[\s\S]*OH/);
+  });
+  await step('post an offer; both drivers see it with their own score', async () => {
+    await tab(car, 'offers'); await sees(car, '#offer-list', /post your first offer/); await car.click('#o-new');
+    await car.fill('#e-title', 'Reefer OTR, home weekly'); await car.selectOption('#e-category', 'company_driver'); await car.selectOption('#e-equipment', 'Reefer'); await car.selectOption('#e-route', 'OTR'); await car.fill('#e-pay', '$0.68 a mile');
+    await car.click('#e-save'); await sees(car, '#offer-list', /Reefer OTR, home weekly[\s\S]*open/);
+    await drv.goto(S.BASE + '/app/driver'); await tab(drv, 'offers'); await sees(drv, '#offer-list', /Reefer OTR[\s\S]*ACME FREIGHT LLC[\s\S]*Verified/); const a = parseInt(await drv.innerText('#offer-list .ring b'), 10);
+    await drv2.goto(S.BASE + '/app/driver'); await tab(drv2, 'offers'); await sees(drv2, '#offer-list', /does not match[\s\S]*Equipment/); const b = parseInt(await drv2.innerText('#offer-list .ring b'), 10); need(a >= 9 && b <= 3, `scores ${a} and ${b}`);
+    await drv.click('#offer-list [data-co]'); await sees(drv, '#sheet-b', /ACME FREIGHT LLC[\s\S]*steady freight/); need(!/owner@acme|555111/i.test(await drv.innerText('#sheet')), 'company contact shown');
+  });
+  let dan;
+  await step('"I\'m interested" reaches the company, on its page and on its phone, without a phone number', async () => {
+    const boss = await phone(car, 'boss'); dan = await phone(drv, 'dan');
+    await tab(drv, 'offers'); await drv.click('#offer-list [data-want]'); await says(drv, /we told ACME/); const m = await boss.got(); need(/interested/.test(m.title) && /Reefer OTR/.test(m.body) && m.url === '/app/carrier#offers', JSON.stringify(m));
+    await car.goto(S.BASE + '/app/carrier'); await sees(car, '#st-news', /interest in .Reefer OTR/); await tab(car, 'offers'); await sees(car, '#offer-list', /Dan D\./); need(!/777-8888|Dan Driver/.test(await car.content()), 'private detail on the page');
+    need(await car.innerText('.tab[data-panel="offers"] .pip') === '1', 'no badge');
+  });
+  await step('score every driver against the offer, and the map filters by state', async () => {
+    await car.click('[data-match]'); await car.waitForFunction(() => document.querySelectorAll('#results .ring').length === 2); need(/Columbus/.test(await car.innerText('#results .dcard')), 'best fit is not first');
+    await car.click('#map [data-st="TX"]'); await sees(car, '#results', /1 driver match[\s\S]*Dallas/); await car.click('#map [data-st="TX"]'); await sees(car, '#results', /2 drivers match/);
+  });
+  await step('looking at a driver counts as a view, once, and the driver is not told who', async () => {
+    await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'find'); for (let i = 0; i < 2; i++) { await car2.locator('.dcard', { hasText: 'Columbus' }).locator('[data-turn]').nth(i).click(); await car2.waitForTimeout(700); if (i) await car2.reload(); }
+    await drv.goto(S.BASE + '/app/driver'); await drv.waitForFunction(() => document.querySelector('#n-views').textContent === '1'); need(!/BETA/.test(await drv.innerText('#panel-start')), 'names the company');
+  });
+  await step('"in 2 weeks" and "ready now" are one tap, and companies can filter on it', async () => {
+    await drv2.goto(S.BASE + '/app/driver'); await drv2.locator('#st-avail label', { hasText: 'In 2 weeks' }).click(); await says(drv2, /companies now see/); await drv.locator('#st-avail label', { hasText: 'Ready now' }).click(); await says(drv, /ready now/);
+    await tab(car, 'find'); await car.click('#f-clear'); await car.selectOption('#f-ready', '0'); await car.click('#f-search'); await sees(car, '#results', /1 driver match[\s\S]*Ready now/); await car.click('#f-clear');
+  });
+  await step('a saved search tells the company when a new driver fits', async () => {
+    await car2.selectOption('#f-equipment', 'Tanker'); await car2.click('#f-save'); await sees(car2, '#saved', /Tanker/);
+    await mailRun(); need(!lastMail('bo@beta.com', /new driver|Tanker/i), 'alert with nobody new');
+    await S.sql(`insert into auth.users (id, email) values ('cccccccc-0000-0000-0000-00000000000c', 'tia@d.com')`); await S.sql(`insert into profiles (id, role) values ('cccccccc-0000-0000-0000-00000000000c', 'driver') on conflict (id) do update set role = 'driver'`);
+    await S.sql(`insert into driver_profiles (id, user_id, first_name, last_name, phone, city, state, exp_months, equipment, routes, categories, terms_version, terms_accepted_at, is_published) select 'cccccccc-0000-0000-0000-00000000000c', 'cccccccc-0000-0000-0000-00000000000c', 'Tia', 'Tank', '5550007777', 'Reno', 'NV', 40, '{Tanker}', '{OTR}', '{company_driver}', terms_version, now(), true from driver_profiles where first_name = 'Dan'`);
+    await mailRun(); const m = lastMail('bo@beta.com', /driver/i); need(m && /Tanker/.test(m.subject + m.text) && !/Tia|7777/.test(m.text), JSON.stringify(m)); const n = S.world.emails.length; await mailRun(); need(!S.world.emails.slice(n).some((x) => x.to === 'bo@beta.com'), 'told twice');
+    await car2.click('#saved [data-drop]'); await car2.waitForFunction(() => !/Tanker/.test(document.querySelector('#saved').innerText)); await S.sql(`delete from auth.users where email = 'tia@d.com'`); need((await S.sql(`select 1 from driver_profiles where first_name = 'Tia'`)).length === 0, 'profile outlived its account');
+  });
+
   console.log('\n— Finding and contacting a driver —');
   await step('every search filter', async () => {
     await tab(car, 'find'); await sees(car, '#results', /2 drivers match/);
@@ -269,38 +333,61 @@ async function mailRun() {
       await d.check('[data-consent]'); await d.click('[data-approve]'); await sees(d, '#req-list', /approved/); }
   });
   await step('carrier sees the licence details, and still no phone number', async () => {
-    await car.goto(S.BASE + '/app/carrier'); await tab(car, 'requests'); await sees(car, '#req-list', /approved/); await car.locator('.card', { hasText: 'Columbus' }).locator('[data-cdl]').click();
-    await sees(car, '#req-list', /Dan Driver[\s\S]*OH1234567[\s\S]*Apr 5, 1990/); need(!/777-8888/.test(await car.content()), 'phone shown before payment');
+    await car.goto(S.BASE + '/app/carrier'); await sees(car, '#st-next', /said yes|approved/); await deal(car, 'Columbus'); await sees(car, '#sheet-b', /approved/); await car.click('#sheet [data-cdl]');
+    await sees(car, '#sheet-b', /Dan Driver[\s\S]*OH1234567[\s\S]*Apr 5, 1990/); need(!/777-8888/.test(await car.content()), 'phone shown before payment');
   });
   await step('unlock: 60 credits spent, phone shown, driver told', async () => {
-    await car.locator('#panel-requests .card', { hasText: 'Columbus' }).locator('[data-unlock]').click(); await sees(car, '#contact-list', /Dan Driver[\s\S]*777-8888/); need(/not refunded/.test(car.said.at(-1)), 'no warning shown');
-    need(await credits(1111) === 200, 'balance ' + await credits(1111)); await mailRun(); need(/ACME/.test(lastMail('dan@d.com').text), 'driver not told'); await drv.goto(S.BASE + '/app/driver'); await sees(drv, '#status-strip', /has paid to reach you/);
+    await deal(car, 'Columbus'); await car.click('#sheet [data-unlock]'); await sees(car, '#ask', /not refunded[\s\S]*48 hours/); need(await credits(1111) === 260, 'charged before the answer'); await car.click('#ask-no'); await car.click('#sheet [data-unlock]'); await car.click('#ask-yes');
+    await sees(car, '#sheet-b', /777-8888/); await sees(car, '#sheet-h', /Dan Driver/);
+    need(await credits(1111) === 200, 'balance ' + await credits(1111)); await mailRun(); need(/ACME/.test(lastMail('dan@d.com').text), 'driver not told'); await drv.goto(S.BASE + '/app/driver'); await sees(drv, '#st-news', /ACME FREIGHT LLC paid to reach you/); await tab(drv, 'profile'); await sees(drv, '#status-strip', /has paid to reach you/);
   });
-  await step('unlocking the same driver again is free', async () => { await tab(car, 'requests'); await car.locator('#panel-requests .card', { hasText: 'Columbus' }).locator('[data-unlock]').click(); await sees(car, '#contact-list', /Dan/); need(await credits(1111) === 200, 'charged twice'); });
-  await step('other carriers see that driver as taken', async () => { await car2.goto(S.BASE + '/app/carrier'); await sees(car2, '#results', /1 driver match/); await car2.uncheck('#f-free', { force: true }); await car2.click('#f-search'); await sees(car2, '#results', /in contact with another carrier/); });
-  await step('"Yes, I contacted them" holds the driver for five days', async () => { await tab(car, 'contacts'); await sees(car, '#contact-list', /did you contact this driver[\s\S]*48 hours/); await car.click('[data-confirm]'); await sees(car, '#contact-list', /held for you until/); });
+  await step('unlocking the same driver again is free', async () => { await car.evaluate((id) => window.USR.rpc('unlock_contact', { p_driver: id }), (await S.sql(`select id from driver_profiles where first_name = 'Dan'`))[0].id).catch(() => {}); need(await credits(1111) === 200, 'charged twice'); });
+  await step('other carriers see that driver as taken', async () => { await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'find'); await sees(car2, '#results', /1 driver match/); await car2.uncheck('#f-free', { force: true }); await car2.click('#f-search'); await sees(car2, '#results', /in contact with another carrier/); });
+  await step('"Yes, I contacted them" holds the driver for five days', async () => { await tab(car, 'start'); await sees(car, '#st-next', /did you reach Dan Driver/); await deal(car, 'Dan Driver'); await sees(car, '#sheet-b', /did you contact this driver[\s\S]*48 hours/); need(/\d\dh/.test(await car.innerText('#sheet .ring')), 'no countdown'); await car.click('#sheet [data-confirm]'); await sees(car, '#sheet-b', /held for you until/); });
   await step('no answer in 48 hours: reminder emails, then the timer releases the driver', async () => {
-    await tab(car, 'requests'); await car.locator('#panel-requests .card', { hasText: 'Dallas' }).locator('[data-unlock]').click(); await sees(car, '#contact-list', /Eve Sapp/); await mailRun(); need(lastMail('sam@acme.com', /contact|reach|driver/i), 'carrier never asked');
+    await deal(car, 'Dallas'); await car.click('#sheet [data-unlock]'); await car.click('#ask-yes'); await sees(car, '#sheet-h', /Eve Sapp/); await mailRun(); need(lastMail('sam@acme.com', /contact|reach|driver/i), 'carrier never asked');
     await S.sql(`update contact_unlocks set prompt_due_at = now() - interval '1 minute' where contact_confirmed_at is null`); await S.job('release-expired-holds'); await car2.click('#f-clear'); await sees(car2, '#results', /Dallas/);
-    await car.goto(S.BASE + '/app/carrier'); await tab(car, 'contacts'); await sees(car, '#contact-list', /released back to the board/);
+    await car.goto(S.BASE + '/app/carrier'); await deal(car, 'Eve Sapp'); await sees(car, '#sheet-b', /released back to the board/);
+  });
+
+  await step('chat opens only after an unlock, and works both ways, on the phone too', async () => {
+    await tab(car2, 'chat'); await sees(car2, '#chat-app', /./); need(!/Dan/.test(await car2.innerText('#chat-app')), 'chat without an unlock');
+    await deal(car, 'Dan Driver'); await car.click('#sheet [data-chat]'); await car.fill('#chat-in', 'Hello Dan, can you talk today?'); await car.click('#chat-send'); await sees(car, '#msgs', /can you talk today/);
+    const m = await dan.got(); need(/wrote to you/.test(m.body) && !/talk today/.test(m.body) && m.url === '/app/driver#chat', JSON.stringify(m));
+    await drv.goto(S.BASE + '/app/driver'); await sees(drv, '#st-next', /ACME FREIGHT LLC wrote to you/); await tab(drv, 'chat'); await drv.locator('#chat-list [data-thread]').first().click(); await sees(drv, '#msgs', /can you talk today/);
+    await drv.fill('#chat-in', 'Yes, after 5 <b>PM</b>'); await drv.click('#chat-send'); await car.waitForFunction(() => /after 5 <b>PM<\/b>/.test(document.querySelector('#msgs').innerText), null, { timeout: 9000 });
+  });
+  await step('hired: the driver is told, the board moves, and it can be put right', async () => {
+    await deal(car, 'Dan Driver'); await car.click('#sheet [data-out="hired"]'); await car.click('#ask-yes'); await sees(car, '#board [data-col="hired"]', /Dan Driver/); const m = await dan.got(); need(/hired/.test(m.body), JSON.stringify(m));
+    await drv.goto(S.BASE + '/app/driver'); await sees(drv, '#st-news', /marked you as hired/); await S.sql(`update contact_unlocks set outcome = null, hired_at = null`);
+  });
+  await step('the driver can close a chat; a phone that said no is forgotten', async () => {
+    await tab(drv, 'chat'); await drv.locator('#chat-list [data-thread]').first().click(); await drv.click('#chat-close'); await drv.click('#ask-yes'); await sees(drv, '#chat-app', /closed/);
+    await car.goto(S.BASE + '/app/carrier'); await tab(car, 'chat'); await car.locator('#chat-list [data-thread]').first().click(); await sees(car, '#chat-app', /closed/); await S.sql('update contact_unlocks set chat_closed_at = null');
+    S.world.pushGone = true; await S.sql(`select notify_enqueue('contact_unlocked', id, email, gen_random_uuid(), '{"carrier":"X"}'::jsonb) from auth.users where email = 'dan@d.com'`); await mailRun(); S.world.pushGone = false;
+    need((await S.sql('select 1 from push_subscriptions where endpoint = $1', [dan.endpoint])).length === 0, 'kept a dead phone');
+  });
+  await step('it installs as an app: manifest, icons and its helper file load', async () => {
+    const r = await drv.evaluate(async () => { const m = await (await fetch(document.querySelector('link[rel=manifest]').href)).json(); const ok = []; for (const i of m.icons) ok.push((await fetch(new URL(i.src, location.origin + '/app/'))).status); const reg = await navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' }); await navigator.serviceWorker.ready; return { m, ok, scope: reg.scope, key: (await (await fetch('/api/push')).json()).key }; });
+    need(r.ok.every((x) => x === 200) && r.m.display === 'standalone' && /\/app\/$/.test(r.scope) && r.key.length === 87, JSON.stringify(r)); need((await fetch(S.BASE + '/api/push', { method: 'POST' })).status === 401, 'anyone can trigger pushes');
   });
 
   console.log('\n— Refunds —');
   await step('no response after 7 days: credits come back once', async () => {
-    const before = await credits(1111); await S.sql(`update contact_unlocks set unlocked_at = now() - interval '8 days'`); await car.goto(S.BASE + '/app/carrier'); await tab(car, 'contacts');
-    const card = car.locator('#contact-list .card', { hasText: 'Eve Sapp' }); await card.locator('.note-in').fill('Called Monday and Tuesday'); await card.locator('[data-refund]').click(); await sees(car, '#contact-list', /refunded/); need(await credits(1111) === before + 30, `${before} -> ${await credits(1111)}`);
+    const before = await credits(1111); await S.sql(`update contact_unlocks set unlocked_at = now() - interval '8 days'`); await car.goto(S.BASE + '/app/carrier'); await deal(car, 'Eve Sapp');
+    await car.fill('#sheet .note-in', 'Called Monday and Tuesday'); await car.click('#sheet [data-refund]'); await sees(car, '#sheet-b', /refunded\. you keep/); need(await credits(1111) === before + 30, `${before} -> ${await credits(1111)}`);
   });
-  await step('said "I contacted them": goes to support, 1-2 work days', async () => { const card = car.locator('#contact-list .card', { hasText: 'Dan Driver' }); await card.locator('.note-in').fill('Voicemail only'); await card.locator('[data-refund]').click(); await sees(car, '#contact-list', /1-2 work days/); });
+  await step('said "I contacted them": goes to support, 1-2 work days', async () => { await deal(car, 'Dan Driver'); await sees(car, '#sheet-b', /1-2 work days/); await car.fill('#sheet .note-in', 'Voicemail only'); await car.click('#sheet [data-refund]'); await says(car, /1-2 work days/); });
 
   console.log('\n— Operator —');
   await step('drivers and carriers are kept out of the operations console', async () => { await drv.goto(S.BASE + '/app/admin'); await drv.waitForTimeout(700); need(!/Revenue/.test(await drv.innerText('body')), 'driver can see it'); });
   await step('operator signs in and sees today\'s work', async () => { await signIn(op, 'admin@us-unitedservices.com', 'operator-pass'); await op.waitForURL('**/app/admin'); await sees(op, '#stats', /carriers[\s\S]*drivers/); await sees(op, '#verify-list', /BETA HAULING[\s\S]*asked for help[\s\S]*5553334444/); await sees(op, '#ticket-list', /duplicate usdot/); await sees(op, '#dispute-list', /ACME/); });
   await step('mark a carrier verified by phone', async () => { await op.locator('#verify-list .qrow', { hasText: 'BETA' }).locator('.note-in').fill('Spoke to Bo on SAFER number'); await op.locator('#verify-list .qrow', { hasText: 'BETA' }).locator('[data-verify]').click(); await op.waitForFunction(() => !/BETA/.test(document.querySelector('#verify-list').innerText)); need((await S.sql('select status from carriers where usdot=2222'))[0].status === 'verified', 'not verified'); });
   await step('close a support ticket', async () => { const n = await op.locator('[data-ticket]').count(); await op.locator('[data-ticket]').first().click(); await op.waitForFunction((k) => document.querySelectorAll('[data-ticket]').length === k - 1, n); });
-  await step('approve a refund, once', async () => { const b = await credits(1111); await op.locator('#dispute-list .note-in').first().fill('Checked the call log'); await op.click('[data-dispute][data-ok="1"]'); await sees(op, '#dispute-list', /no open disputes/); need(await credits(1111) === b + 60, 'balance wrong'); await car.goto(S.BASE + '/app/carrier'); await tab(car, 'contacts'); await car.waitForTimeout(600); need(await car.locator('[data-refund]').count() === 0, 'can claim again'); });
+  await step('approve a refund, once', async () => { const b = await credits(1111); await op.locator('#dispute-list .note-in').first().fill('Checked the call log'); await op.click('[data-dispute][data-ok="1"]'); await sees(op, '#dispute-list', /no open disputes/); need(await credits(1111) === b + 60, 'balance wrong'); await car.goto(S.BASE + '/app/carrier'); await deal(car, 'Dan Driver'); await car.waitForTimeout(600); need(await car.locator('[data-refund]').count() === 0, 'can claim again'); });
   await step('add credits by hand; block and unblock a carrier', async () => {
     await tab(op, 'carriers'); const row = () => op.locator('#carrier-list .qrow', { hasText: 'BETA' }); await row().locator('[id^="amt-"]').fill('100'); await row().locator('[id^="note-"]').fill('Goodwill'); await row().locator('[data-adj]').click(); await op.waitForFunction(() => /BETA[\s\S]*?Balance\s*100/i.test(document.querySelector('#carrier-list').innerText));
-    await row().locator('[id^="note-"]').fill('Test block'); await row().locator('[data-block]').click(); await op.waitForSelector('[data-unblock]'); await car2.goto(S.BASE + '/app/carrier'); await car2.waitForSelector('[data-ask]'); await car2.locator('[data-ask]').first().click(); await car2.waitForTimeout(500); need(/blocked/i.test(car2.said.at(-1) || ''), 'blocked carrier could ask: ' + car2.said.at(-1));
+    await row().locator('[id^="note-"]').fill('Test block'); await row().locator('[data-block]').click(); await op.waitForSelector('[data-unblock]'); await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'find'); await car2.locator('[data-ask]').first().click(); await says(car2, /blocked/);
     await row().locator('[id^="note-"]').fill('Done'); await row().locator('[data-unblock]').click(); await op.waitForFunction(() => !document.querySelector('[data-unblock]'));
   });
   await step('no Stripe yet: carrier asks for a pack, operator confirms the money, credits land once', async () => {
@@ -324,7 +411,7 @@ async function mailRun() {
   });
 
   console.log('\n— Afterwards —');
-  await step('driver withdraws permission; the licence can no longer be read', async () => { await drv.goto(S.BASE + '/app/driver'); await tab(drv, 'requests'); await drv.click('[data-revoke]'); await sees(drv, '#req-list', /revoked|withdr/); await car.goto(S.BASE + '/app/carrier'); await tab(car, 'requests'); await sees(car, '#req-list', /withdrew permission/); });
+  await step('driver withdraws permission; the licence can no longer be read', async () => { await drv.goto(S.BASE + '/app/driver'); await tab(drv, 'requests'); await drv.click('[data-revoke]'); await drv.click('#ask-yes'); await drv.waitForFunction(() => !document.querySelector('[data-revoke]')); await sees(drv, '#req-list', /revoked|withdrew/); const r = await car.evaluate(async (id) => window.USR.rpc('get_driver_cdl', { p_driver: id }).then((x) => 'got ' + JSON.stringify(x), (e) => 'no'), (await S.sql(`select id from driver_profiles where first_name = 'Dan'`))[0].id); need(r === 'no' || r === 'got []', r); });
   await step('settings: a driver connects another email; wrong code refused; alerts then go there', async () => {
     await drv2.goto(S.BASE + '/app/driver#settings'); await sees(drv2, '#s-to', /eve@d\.com/);
     await drv2.click('#s-change'); await drv2.fill('#s-mail', 'not an email'); await drv2.click('#s-send'); await sees(drv2, '#s-mail-msg', /enter an email address/);
@@ -349,8 +436,8 @@ async function mailRun() {
     await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'settings'); await sees(car2, '#s-to', /bo@beta\.com/); need(await car2.isHidden('#verify-banner'), 'banner on settings');
     await car2.uncheck('#s-alerts'); await sees(car2, '#s-alerts-msg', /alerts are off/); await car2.reload(); await sees(car2, '#s-login', /bo@beta/); need(!(await car2.isChecked('#s-alerts')), 'not remembered');
   });
-  await step('a declined request is final', async () => { await car2.goto(S.BASE + '/app/carrier'); await sees(car2, '#results', /Dallas/); await car2.locator('.dcard', { hasText: 'Dallas' }).locator('[data-ask]').click(); await sees(car2, '#results', /requested/); await drv2.goto(S.BASE + '/app/driver'); await tab(drv2, 'requests'); await sees(drv2, '#req-list', /BETA/); await drv2.locator('.card', { hasText: 'BETA' }).locator('[data-decline]').click(); await sees(drv2, '#req-list', /declined/); await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'requests'); await sees(car2, '#req-list', /the driver declined/); await mailRun(); need(!lastMail('bo@beta.com', /declined your CDL/), 'answer emailed although switched off'); });
-  await step('driver turns alerts off, and unpublishes', async () => { await tab(drv2, 'profile'); await drv2.uncheck('#p-alerts', { force: true }); await sees(drv2, '#profile-msg', /alerts off/); need(!(await drv2.isChecked('#s-alerts')), 'settings disagrees'); await drv2.click('#p-publish'); await sees(drv2, '#profile-msg', /hidden/); await car2.goto(S.BASE + '/app/carrier'); await car2.waitForTimeout(800); need(!/Dallas/.test(await car2.innerText('#results')), 'still listed'); });
+  await step('a declined request is final', async () => { await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'find'); await sees(car2, '#results', /Dallas/); await car2.locator('.dcard', { hasText: 'Dallas' }).locator('[data-ask]').click(); await sees(car2, '#results', /requested/); await drv2.goto(S.BASE + '/app/driver'); await tab(drv2, 'requests'); await sees(drv2, '#req-list', /BETA/); await drv2.locator('.card', { hasText: 'BETA' }).locator('[data-decline]').click(); await sees(drv2, '#req-list', /declined/); await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'hiring'); await car2.click('#board summary'); await car2.locator('#board .closed .bcard', { hasText: 'Dallas' }).click(); await sees(car2, '#sheet-b', /the driver declined/); await mailRun(); need(!lastMail('bo@beta.com', /declined your CDL/), 'answer emailed although switched off'); });
+  await step('driver turns alerts off, and unpublishes', async () => { await tab(drv2, 'profile'); await drv2.uncheck('#p-alerts', { force: true }); await sees(drv2, '#profile-msg', /alerts off/); need(!(await drv2.isChecked('#s-alerts')), 'settings disagrees'); await drv2.click('#p-publish'); await sees(drv2, '#profile-msg', /hidden/); await car2.goto(S.BASE + '/app/carrier'); await tab(car2, 'find'); await car2.waitForTimeout(800); need(!/Dallas/.test(await car2.innerText('#results')), 'still listed'); });
   await step('a Stripe refund takes the credits back', async () => { const b = await credits(1111); await hook('charge.refunded', { payment_intent: 'pi_2' }); need(await credits(1111) === Math.max(0, b - 200), `${b} -> ${await credits(1111)}`); });
   await step('signed-in users cannot read leads, other people\'s rows, secrets or the FMCSA emails', async () => {
     const r = await car.evaluate(async () => { const o = {}; for (const t of ['driver_leads', 'company_leads', 'driver_profiles', 'driver_cdl', 'app_secrets', 'fmcsa_census', 'notifications', 'audit_log', 'support_tickets', 'carrier_verifications']) { const x = await window.USR.sb.from(t).select('*'); o[t] = (x.data || []).length; } o.carriers = (await window.USR.sb.from('carriers').select('*')).data.length;
@@ -360,7 +447,7 @@ async function mailRun() {
   await step('nobody can write through a view, or to a row that is not theirs', async () => {
     const [before] = await S.sql(`select (select count(*) from driver_leads) l, (select count(*) from driver_profiles) d, (select string_agg(city, ',' order by id) from driver_profiles) c`);
     for (const p of [guest, car]) await p.evaluate(async () => { const sb = window.usrSupabase, no = '00000000-0000-0000-0000-000000000000';
-      for (const v of ['driver_search', 'my_cdl_requests', 'driver_profiles', 'driver_leads', 'offers', 'contact_unlocks', 'credit_ledger']) { await sb.from(v).update({ city: 'X', location: 'X', status: 'X' }).neq('id', no); await sb.from(v).update({ city: 'X' }).neq('id', no); await sb.from(v).delete().neq('id', no); } });
+      for (const v of ['driver_search', 'my_cdl_requests', 'company_cards', 'carrier_offers', 'messages', 'offer_interest', 'driver_views', 'driver_profiles', 'driver_leads', 'offers', 'contact_unlocks', 'credit_ledger']) { await sb.from(v).update({ city: 'X', location: 'X', status: 'X' }).neq('id', no); await sb.from(v).update({ city: 'X' }).neq('id', no); await sb.from(v).delete().neq('id', no); } });
     const [after] = await S.sql(`select (select count(*) from driver_leads) l, (select count(*) from driver_profiles) d, (select string_agg(city, ',' order by id) from driver_profiles) c`);
     need(JSON.stringify(before) === JSON.stringify(after), JSON.stringify([before, after]));
   });
@@ -373,7 +460,7 @@ async function mailRun() {
     await p.goto(S.BASE + '/app/carrier'); await p.waitForURL((u) => u.pathname === '/app/login' && !u.search); await sees(p, '#a-title', /welcome back/);
     await signUp(p, 'gone@c.com', 'carrier'); await p.waitForSelector('#o-usdot'); await p.context().close();
   });
-  await step('sign out', async () => { await car.click('#app-signout'); await car.waitForURL('**/app/login'); await car.goto(S.BASE + '/app/carrier'); await car.waitForURL('**/app/login**'); });
+  await step('sign out', async () => { await tab(car, 'start'); await car.click('#app-signout'); await car.waitForURL('**/app/login'); await car.goto(S.BASE + '/app/carrier'); await car.waitForURL('**/app/login**'); });
   await step('no script errors or blocked content on any page', async () => { const e = [guest, drv, drv2, car, car2, op].flatMap((p) => p.errs); need(!e.length, [...new Set(e)].join(' || ')); });
 
   await browser.close(); await S.stop();

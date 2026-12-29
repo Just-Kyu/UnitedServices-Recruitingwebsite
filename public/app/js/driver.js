@@ -52,6 +52,7 @@
     A.one('#p-exp-m').value     = me.exp_months == null ? '' : me.exp_months % 12;
     A.one('#p-pay').value       = me.desired_pay || '';
     A.one('#p-available').value = me.available_from || '';
+    avail(me.availability || (me.available_from ? 'soon' : null));
     A.one('#p-sap').checked     = !!me.sap_status;
     // Defaults to on for a profile saved before the column existed.
     A.one('#p-alerts').checked  = me.email_alerts !== false;
@@ -62,6 +63,20 @@
     publishButton();
     terms();
     strip();
+  }
+
+  // The same answer in two places: the form, and one tap on the start screen.
+  function avail(v) {
+    if (v !== undefined) A.all('#p-avail input, #st-avail input').forEach(function (i) { i.checked = i.value === v; });
+    var on = A.one('#p-avail input:checked');
+    A.one('#av-date').hidden = !on || on.value !== 'soon';
+    return on ? on.value : null;
+  }
+  // Left alone, "in 2 weeks" becomes a real date, so it does not stay two
+  // weeks away for ever.
+  function from() {
+    if (avail() !== 'soon') return null;
+    return A.one('#p-available').value || new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
   }
 
   // Agreed once is agreed: the box stays ticked until the terms change.
@@ -107,18 +122,26 @@
   // The top of the page and the preview follow the form as it is filled in.
   function live() {
     var left = missing().length, pct = Math.round((STEPS - left) / STEPS * 100);
-    A.one('#meter i').style.width = pct + '%';
+    var kind = chipsGet('#p-equipment')[0] || 'Dry Van';
+    A.road(A.one('#meter'), pct, kind);
+    A.road(A.one('#st-road'), pct, kind);
+    A.one('#st-pct').textContent = left ? 'Profile ' + pct + '% ready' : 'Profile ready';
+    A.one('#st-left').textContent = left ? left + ' to go' : '';
     A.one('#meter').setAttribute('aria-valuenow', pct);
     A.one('#meter-n').textContent = left ? 'Profile ' + pct + '% ready' : 'Ready for carriers';
     A.one('#meter-of').textContent = left ? left + ' to go' : '';
     var first = A.one('#p-first').value.trim(), last = A.one('#p-last').value.trim();
     A.one('#hero-name').textContent = first ? first + '’s driver profile' : 'Build your driver profile';
+    // Turned over, the preview stays turned over while the form changes.
+    var back = !!A.one('#preview .turned');
     A.one('#preview').innerHTML = '<div class="dcard">' +
       A.driverCard(Object.assign(collect(), {
         last_active_at: new Date().toISOString(),
         // One letter, as driver_search sends it to carriers.
         last_name: last ? last.charAt(0).toUpperCase() + '.' : ''
       }), labels) + '</div>';
+    if (back) A.one('#preview .lic').classList.add('turned');
+    A.all('#preview .face').forEach(function (f, i) { f.inert = back ? i === 0 : i === 1; });
   }
 
   function collect() {
@@ -135,7 +158,8 @@
       exp_months:     months(),
       categories:     chipsGet('#p-category'),
       desired_pay:    A.one('#p-pay').value.trim() || null,
-      available_from: A.one('#p-available').value || null,
+      availability:   avail(),
+      available_from: from(),
       sap_status:     A.one('#p-sap').checked,
       equipment:      chipsGet('#p-equipment'),
       routes:         chipsGet('#p-routes'),
@@ -154,12 +178,27 @@
     return q.then(function (r) {
       if (r.error) throw r.error;
       me = r.data;
+      A.one('#p-available').value = me.available_from || '';
       publishButton();
       terms();
       strip();
+      loadOffers();       // the scores follow the profile
       return me;
     });
   }
+
+  A.one('#st-avail').addEventListener('change', function (e) {
+    var v = e.target.value;
+    avail(v);
+    A.one('#p-available').value = '';
+    live();
+    sb.from('driver_profiles').update({ availability: v, available_from: from() }).eq('id', me.id).select().single().then(function (r) {
+      if (r.error) throw r.error;
+      me = r.data;
+      A.one('#p-available').value = me.available_from || '';
+      A.toast(v === 'now' ? 'Companies now see “Ready now”.' : v === 'soon' ? 'Companies now see ' + A.date(me.available_from) + '.' : 'Companies now see “Just looking”.');
+    }).catch(function (err) { avail(me.availability); A.toast(A.clean(err), true); });
+  });
 
   // SAP is a category and a box of its own. They are one fact, so ticking
   // either ticks the other.
@@ -167,6 +206,7 @@
     var chip = A.one('#p-category input[value="sap"]'), box = A.one('#p-sap');
     if (chip && e.target === box) chip.checked = box.checked;
     if (e.target === chip) box.checked = chip.checked;
+    if (e.target.name === 'pa') avail(e.target.value);
     live();
   });
   A.one('#f-profile').addEventListener('input', live);
@@ -190,7 +230,7 @@
       if (gaps.length) {
         A.say('#profile-msg', 'Saved. Still needed before you can publish: ' + gaps.join(', ') + '.', 'warn');
       } else {
-        A.say('#profile-msg', 'Saved.', 'ok');
+        A.say('#profile-msg', onBoard() ? 'Saved.' : 'Saved. Publish when you are ready.', 'ok');
       }
     }).catch(function (err) {
       A.busy(btn, false);
@@ -247,26 +287,126 @@
     });
   });
 
+  /* ── start screen ───────────────────────────────────────────── */
+
+  var offers = [], asks = [], chats = [], reached = [], views = {};
+  var GOOD = 8;       // a job that fits this well is worth a look
+
+  function onBoard() { return !!me && me.is_published && !me.is_paused; }
+
+  function next() {
+    var gaps = missing(), wait = asks.filter(function (r) { return r.status === 'pending'; })[0];
+    var hired = reached.filter(function (u) { return u.outcome === 'hired'; })[0], c = chats.filter(function (x) { return x.unread; })[0];
+    var good = offers.filter(function (o) { return !o.interested && o.fit && o.fit.score >= GOOD; })[0];
+    return wait ? { icon: 'requests', title: wait.carrier_name + ' is asking for your CDL', text: 'You decide. Nothing is shared until you say yes.', label: 'Answer', go: 'requests' }
+      : hired && onBoard() ? { icon: 'start', title: 'Congratulations on the new job', text: 'A company marked you as hired. Take your profile off the board so others stop asking.', label: 'Open profile', go: 'profile' }
+      : c ? { icon: 'chat', title: c.name + ' wrote to you', text: c.last, label: 'Read it', go: 'chat' }
+      : gaps.length ? { icon: 'profile', title: 'Finish your profile', text: 'Still needed: ' + gaps.join(', ') + '.', label: 'Continue', go: 'profile' }
+      : !hasCdl ? { icon: 'cdl', title: 'Add your licence details', text: 'Stored encrypted. Without them you cannot say yes to a company.', label: 'Add my CDL', go: 'cdl' }
+      : !onBoard() ? { icon: 'find', title: 'Publish your profile', text: 'Companies cannot find you until you do.', label: 'Open profile', go: 'profile' }
+      : good ? { icon: 'offers', title: good.title + ', ' + good.fit.score + ' of 10', text: good.company + (good.pay ? ' · ' + good.pay : ''), label: 'See offers', go: 'offers' }
+      : { icon: 'offers', title: 'You are on the board', text: 'Companies can find you now. See who is hiring while you wait.', label: 'See offers', go: 'offers' };
+  }
+
+  function start() {
+    var first = me && me.first_name;
+    A.one('#st-hello').textContent = A.hello() + (first ? ', ' + first : '');
+    A.one('#st-sub').textContent = onBoard() ? 'You are on the board. Your phone, email and CDL stay hidden until you say yes.' : 'You are not on the board yet, so companies cannot see you.';
+    A.one('#st-avail').hidden = !me;
+    A.one('#st-next').innerHTML = A.next(next());
+    var n = views.week || 0, days = views.days || [], top = Math.max.apply(null, [1].concat(days));
+    A.count(A.one('#n-views'), n);
+    A.one('#n-views-l').textContent = (n === 1 ? 'company' : 'companies') + ' viewed you this week';
+    if (days.length && !A.one('#week i')) A.one('#week').innerHTML = days.map(function (d) { return '<i' + (d ? ' class="on"' : '') + ' style="--h:' + d / top + '"></i>'; }).join('');
+    A.count(A.one('#n-req'), asks.filter(function (r) { return r.status === 'pending'; }).length);
+    A.count(A.one('#n-fit'), offers.filter(function (o) { return o.fit && o.fit.score >= GOOD; }).length);
+    A.count(A.one('#n-chat'), chats.reduce(function (s, c) { return s + c.unread; }, 0));
+
+    var l = asks.map(function (r) { return { at: r.requested_at, icon: 'requests', text: r.carrier_name + ' asked for your CDL', go: 'requests' }; })
+      .concat(reached.map(function (u) { var c = chats.filter(function (x) { return x.id === u.id; })[0] || {}; return { at: u.hired_at || u.unlocked_at, icon: 'phone', text: (c.name || 'A company') + (u.hired_at ? ' marked you as hired' : ' paid to reach you'), go: 'chat' }; }))
+      .concat(chats.filter(function (c) { return c.last && !c.mine; }).map(function (c) { return { at: c.at, icon: 'chat', text: c.name + ': ' + c.last, go: 'chat' }; }))
+      .concat(offers.filter(function (o) { return o.fit && o.fit.score >= GOOD; }).slice(0, 3).map(function (o) { return { at: o.created_at, icon: 'offers', text: o.company + ': ' + o.title, go: 'offers' }; }));
+    A.one('#st-news').innerHTML = A.news(l);
+  }
+
+  /* ── offers ─────────────────────────────────────────────────── */
+
+  function loadOffers() {
+    return A.rpc('offers_for_me').then(function (l) { offers = l || []; drawOffers(); start(); }).catch(function (e) {
+      A.one('#offer-list').innerHTML = '<div class="note bad">' + A.esc(A.clean(e)) + '</div>';
+    });
+  }
+
+  function drawOffers() {
+    var host = A.one('#offer-list'), only = A.one('#of-verified').checked;
+    var l = offers.filter(function (o) { return !only || o.verified; });
+    if (!l.length) {
+      host.innerHTML = offers.length ? A.empty('offer', 'None from verified companies yet', 'Untick the box above to see the others.')
+        : A.empty('offer', 'No offers yet', 'Companies post jobs here. Keep your profile complete and the best fits come first.', 'Open my profile', 'profile');
+      return;
+    }
+    host.innerHTML = l.map(function (o) {
+      return '<div class="card offer" data-offer="' + A.esc(o.id) + '"><div class="top"><div><h3>' + A.esc(o.title) + '</h3>' +
+          '<button class="co" type="button" data-co="' + A.esc(o.carrier_id) + '">' + A.esc(o.company) + '</button> ' +
+          (o.verified ? '<span class="tag ok">Verified</span>' : '<span class="tag warn">Not verified</span>') + '</div>' + (o.fit ? A.fit(o.fit) : '') + '</div>' +
+        A.offerTags(o, o.category_label) + A.offerFacts(o) +
+        (o.details ? '<p class="about" style="margin-top:0">' + A.esc(o.details) + '</p>' : '') +
+        (o.fit && o.fit.no.length ? '<div class="tags"><span class="hint" style="margin:0;align-self:center">Does not match:</span>' + o.fit.no.map(function (n) { return '<span class="tag miss">' + A.esc(n) + '</span>'; }).join('') + '</div>' : '') +
+        '<div class="btn-row"><button class="b' + (o.interested ? ' ghost' : '') + '" type="button" data-want="' + A.esc(o.id) + '">' + (o.interested ? 'Interested. Take it back' : 'I\'m interested') + '</button></div></div>';
+    }).join('');
+  }
+
+  function company(id) {
+    return sb.from('company_cards').select('*').eq('carrier_id', id).limit(1).then(function (r) {
+      if (r.error) throw r.error;
+      var c = (r.data || [])[0];
+      if (!c) { A.toast('This company is no longer here.', true); return; }
+      A.sheet('About this company', A.companyCard(c, labels) +
+        '<div class="btn-row"><a class="b ghost" target="_blank" rel="noopener" href="https://safer.fmcsa.dot.gov/query.asp?searchtype=ANY&query_type=queryCarrierSnapshot&query_param=USDOT&query_string=' + A.esc(c.usdot) + '">Look it up on SAFER</a></div>');
+    }).catch(function (e) { A.toast(A.clean(e), true); });
+  }
+
+  A.one('#of-verified').addEventListener('change', drawOffers);
+  document.addEventListener('click', function (e) {
+    var co = e.target.closest('[data-co]'), want = e.target.closest('[data-want]');
+    if (co) company(co.dataset.co);
+    if (!want || want.disabled) return;
+    var o = offers.filter(function (x) { return x.id === want.dataset.want; })[0], on = !o.interested;
+    A.busy(want, true);
+    A.rpc('set_interest', { p_offer: o.id, p_on: on }).then(function () {
+      o.interested = on;
+      A.toast(on ? 'We told ' + o.company + '. If you fit, they ask for your CDL here.' : 'Taken back.');
+      if (on) A.nudge();
+      drawOffers();
+    }).catch(function (err) { A.busy(want, false); A.toast(A.clean(err), true); });
+  });
+
   /* ── status strip ───────────────────────────────────────────── */
 
   function strip() {
     var host = A.one('#status-strip');
+    start();
     if (!me) {
       host.innerHTML = '';
       return;
     }
-    if (!me.is_published || me.is_paused) {
+    if (!onBoard()) {
       host.innerHTML = '<div class="note warn"><b>Not published.</b> ' +
         'Carriers cannot see you yet.</div>';
       return;
     }
-    sb.from('contact_unlocks')
-      .select('id, unlocked_at, status, lock_expires_at')
-      .eq('driver_id', me.id).eq('status', 'active')
-      .order('unlocked_at', { ascending: false }).limit(1)
+    sb.from('contact_unlocks').select('id, unlocked_at, status, outcome, hired_at')
+      .eq('driver_id', me.id)
+      .order('unlocked_at', { ascending: false }).limit(20)
       .then(function (r) {
-        var u = r.data && r.data[0];
-        host.innerHTML = u
+        reached = r.data || [];
+        start();
+        var h = reached.filter(function (u) { return u.outcome === 'hired'; })[0];
+        var u = reached.filter(function (u) { return u.status === 'active'; })[0];
+        host.innerHTML = h
+          ? '<div class="note ok"><b>A company marked you as hired.</b> If that is right, press Unpublish at the ' +
+            'bottom of this page so other companies stop asking. You can publish again any time.</div>'
+          : u
           ? '<div class="note ok"><b>A carrier has paid to reach you.</b> ' +
             'They got your number ' + A.ago(u.unlocked_at) + ' and should be calling. ' +
             'While that is live you are marked “in contact”, so other carriers hold off. ' +
@@ -330,12 +470,14 @@
         if (r.error) throw r.error;
         var rows = r.data || [];
         var pending = rows.filter(function (x) { return x.status === 'pending'; });
+        asks = rows;
+        start();
         A.pip('requests', pending.length);
 
         var host = A.one('#req-list');
         if (!rows.length) {
-          host.innerHTML = '<div class="empty"><h3>No requests yet</h3>' +
-            '<p>When a carrier likes what it sees, it asks here. Nothing is shared until you say yes.</p></div>';
+          host.innerHTML = A.empty('ask', 'No requests yet',
+            'When a carrier likes what it sees, it asks here. Nothing is shared until you say yes.', 'See job offers', 'offers');
           return;
         }
         host.innerHTML = rows.map(card).join('');
@@ -366,6 +508,9 @@
         '<p class="lede" style="font-size:13px">USDOT ' + A.esc(r.carrier_usdot) +
           (where ? ' · ' + A.esc(where) : '') + ' · asked ' + A.ago(r.requested_at) + '</p>' +
       '</div><div class="spacer"></div>' + badge + '</div>';
+    var job = r.offer_id && offers.filter(function (o) { return o.id === r.offer_id; })[0];
+    head += '<div class="tags" style="margin-top:12px;align-items:center">' + (job ? '<span class="tag eq">For “' + A.esc(job.title) + '”</span>' : '') +
+      (r.carrier_id ? '<button class="b ghost sm" type="button" data-co="' + A.esc(r.carrier_id) + '">About this company</button>' : '') + '</div>';
 
     if (r.status === 'pending') {
       var warn = r.carrier_verified ? '' :
@@ -417,21 +562,22 @@
       var btn = this;
       A.busy(btn, true);
       A.rpc('respond_cdl_request', { p_request: id, p_approve: approve })
-        .then(requests)
-        .catch(function (err) {
-          A.busy(btn, false);
-          alert(A.clean(err));
-        });
+        .then(function () {
+          A.nudge();
+          A.toast(approve ? 'Approved. They can now check your record.' : 'Declined. They see only that you said no.');
+          return requests();
+        })
+        .catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
     };
   }
 
   function revoke() {
-    if (!confirm('Withdraw permission? This carrier will no longer be able to read your licence details.')) return;
     var btn = this;
-    A.busy(btn, true);
-    A.rpc('revoke_cdl_consent', { p_request: btn.dataset.revoke })
-      .then(requests)
-      .catch(function (err) { A.busy(btn, false); alert(A.clean(err)); });
+    A.ask({ title: 'Withdraw permission?', yes: 'Withdraw', text: ['This carrier will no longer be able to read your licence details.'] }).then(function (yes) {
+      if (!yes) return null;
+      A.busy(btn, true);
+      return A.rpc('revoke_cdl_consent', { p_request: btn.dataset.revoke }).then(requests);
+    }).catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
   }
 
   /* ── boot ───────────────────────────────────────────────────── */
@@ -439,7 +585,11 @@
   A.guard('driver').then(function (ok) {
     if (!ok) return;
     A.bar('Driver');
+    A.nav([['start', 'Start', 'start', 1], ['offers', 'Offers', 'offers', 4], ['requests', 'Requests', 'requests', 5], ['chat', 'Chat', 'chat', 6]],
+          [['profile', 'My profile', 'profile', 2], ['cdl', 'My CDL', 'cdl', 3], ['settings', 'Settings', 'settings', 7]]);
+    A.all('.tile .i-w').forEach(function (s) { s.outerHTML = A.art.icon(s.parentNode.dataset.go); });
     A.settings('driver');
+    A.chat.init('driver', function (l) { chats = l; start(); });
     A.tabs();
 
     chips('#p-equipment', EQUIPMENT, 'eq');
@@ -458,17 +608,19 @@
 
       paint();
       live();
-      return loadCdl().then(requests);
+      return Promise.all([loadCdl().then(requests), loadOffers(), A.chat.load(),
+        A.rpc('my_views').then(function (v) { views = v || {}; })]);
     }).then(function () {
+      start();
       // Carriers only see drivers active in the last 60 days, so opening the
       // portal counts as being active.
       if (me) A.rpc('touch_last_active').catch(function () {});
     }).catch(function (err) {
-      A.say('#profile-msg', A.clean(err), 'bad');
+      A.say('#st-next', A.clean(err), 'bad');
     });
   }).catch(function (err) {
     // guard() itself failed. Say so rather than leaving a blank page.
-    A.tabs();
-    A.say('#profile-msg', A.clean(err), 'bad');
+    A.one('#panel-start').classList.add('is-on');
+    A.say('#st-next', A.clean(err), 'bad');
   });
 })();

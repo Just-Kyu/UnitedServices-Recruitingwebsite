@@ -3,17 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Driver portal — United Services</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
-<script src="js/theme.js?v=6"></script>
+<script src="js/theme.js?v=7"></script>
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=15">
-<link rel="stylesheet" href="app.css?v=27">
+<link rel="stylesheet" href="app.css?v=28">
 </head>
 <body class="app" data-band="ink">
 
@@ -26,14 +28,44 @@
   <div class="who" id="app-bar-who"></div>
 </header>
 
-<nav class="tabs" role="tablist" aria-label="Driver portal">
-  <button class="tab" role="tab" data-panel="profile"  aria-selected="true">My profile</button>
-  <button class="tab" role="tab" data-panel="cdl"      aria-selected="false">My CDL</button>
-  <button class="tab" role="tab" data-panel="requests" aria-selected="false">Requests</button>
-  <button class="tab" role="tab" data-panel="settings" aria-selected="false">Settings</button>
-</nav>
+<div class="shell">
+<nav class="tabs rail" id="nav" role="tablist" aria-label="Driver portal"></nav>
 
 <main class="wrap">
+
+  <!-- ─────────────────────────── START ─────────────────────────── -->
+  <section class="panel" id="panel-start" role="tabpanel">
+    <div class="hero">
+      <div>
+        <h1 id="st-hello"></h1>
+        <p id="st-sub"></p>
+      </div>
+      <div>
+        <div class="meter-l"><span id="st-pct"></span><span id="st-left"></span></div>
+        <div id="st-road"></div>
+      </div>
+    </div>
+    <div id="st-next"></div>
+    <div class="card" id="st-avail" style="margin-top:14px" hidden>
+      <h2 id="sa-h">Are you ready to drive?</h2>
+      <p class="lede">One tap keeps your card honest. Companies see it.</p>
+      <div class="seg3" style="margin-top:14px" role="radiogroup" aria-labelledby="sa-h">
+        <label><input type="radio" name="sa" value="now"><span>Ready now</span></label>
+        <label><input type="radio" name="sa" value="soon"><span>In 2 weeks</span></label>
+        <label><input type="radio" name="sa" value="looking"><span>Just looking</span></label>
+      </div>
+    </div>
+    <div class="tiles">
+      <button class="tile" type="button" data-go="profile"><b id="n-views">0</b><span id="n-views-l">companies viewed you this week</span><div class="week" id="week" aria-hidden="true"></div></button>
+      <button class="tile" type="button" data-go="requests"><b id="n-req">0</b><span>waiting for your answer</span><span class="i-w"></span></button>
+      <button class="tile" type="button" data-go="offers"><b id="n-fit">0</b><span>offers that fit you well</span><span class="i-w"></span></button>
+      <button class="tile" type="button" data-go="chat"><b id="n-chat">0</b><span>unread messages</span><span class="i-w"></span></button>
+    </div>
+    <div class="card">
+      <h2>What's new</h2>
+      <div id="st-news"></div>
+    </div>
+  </section>
 
   <!-- ─────────────────────────── PROFILE ─────────────────────────── -->
   <section class="panel" id="panel-profile" role="tabpanel">
@@ -45,7 +77,7 @@
       </div>
       <div>
         <div class="meter-l"><span id="meter-n"></span><span id="meter-of"></span></div>
-        <div class="meter" id="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Profile complete"><i></i></div>
+        <div id="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Profile complete"></div>
       </div>
     </div>
     <div id="status-strip"></div>
@@ -135,15 +167,21 @@
           <div class="card-h">
             <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15 8.7c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .8-3 2.3 0 3.2 6.2 1.6 6.2 4.9 0 1.5-1.4 2.4-3.2 2.4-1.5 0-2.7-.6-3.3-1.7M12 5.5v13"/></svg></span>
             <div>
-              <h2>Pay and start date</h2>
+              <h2>Start date and pay</h2>
               <p class="lede">Optional. Carriers can see this for free.</p>
             </div>
+          </div>
+          <span class="lbl" id="av-l">When can you start?</span>
+          <div class="seg3" id="p-avail" role="radiogroup" aria-labelledby="av-l">
+            <label><input type="radio" name="pa" value="now"><span>Ready now</span></label>
+            <label><input type="radio" name="pa" value="soon"><span>In 2 weeks</span></label>
+            <label><input type="radio" name="pa" value="looking"><span>Just looking</span></label>
           </div>
           <div class="row c2">
             <label class="field"><span>Pay you're looking for</span>
               <input id="p-pay" placeholder="$0.65/mi, or 28%" maxlength="40">
             </label>
-            <label class="field"><span>Available from</span>
+            <label class="field" id="av-date" hidden><span>From this date</span>
               <input id="p-available" type="date">
             </label>
           </div>
@@ -153,7 +191,7 @@
       <aside class="side" aria-labelledby="pv-h">
         <div class="card">
           <h2 id="pv-h">What carriers see</h2>
-          <p class="lede">This is your card in their search. It changes as you fill in the form.</p>
+          <p class="lede">This is your card in their search. Tap the arrows on it to see the back.</p>
           <div id="preview"></div>
           <ul class="kept">
             <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><span><b>Full name, CDL number and date of birth</b> Only a company you approve</span></li>
@@ -172,7 +210,7 @@
         </div>
         <label class="check">
           <input type="checkbox" id="p-alerts" checked>
-          <span>Email me when a carrier asks for my CDL details
+          <span>Email me when a carrier asks for my CDL details or writes to me
             <i class="hint">Only if you have been away and would miss it. When a carrier pays for your
             contact details, we always tell you.</i></span>
         </label>
@@ -240,11 +278,30 @@
     </div>
   </section>
 
+  <!-- ─────────────────────────── OFFERS ─────────────────────────── -->
+  <section class="panel" id="panel-offers" role="tabpanel">
+    <h1>Job offers</h1>
+    <p class="lede">Best fit first. The score compares each job with your profile, out of ten.
+       Pressing “I'm interested” shows the company your card, never your phone.</p>
+    <label class="check" style="margin-bottom:16px">
+      <input type="checkbox" id="of-verified">
+      <span>Verified companies only</span>
+    </label>
+    <div class="stack" id="offer-list"></div>
+  </section>
+
+  <!-- ─────────────────────────── CHAT (js/chat.js) ─────────────────────────── -->
+  <section class="panel" id="panel-chat" role="tabpanel">
+    <h1>Chat</h1>
+    <p class="lede">With companies that paid to reach you. You can close a chat at any time.</p>
+    <div id="chat-app" style="margin-top:16px"></div>
+  </section>
+
   <!-- ─────────────────────────── REQUESTS ─────────────────────────── -->
   <section class="panel" id="panel-requests" role="tabpanel">
     <div class="card-h" style="margin-bottom:14px">
       <div>
-        <h2>Carriers asking for your CDL</h2>
+        <h1>Carriers asking for your CDL</h1>
         <p class="lede">Each one is a separate decision. Approving one carrier tells us nothing
            about the others, and you can withdraw permission at any time.</p>
       </div>
@@ -256,6 +313,7 @@
   <section class="panel narrow" id="panel-settings" role="tabpanel"></section>
 
 </main>
+</div>
 
 <footer class="foot-links">
   <a href="../terms.html">Terms of use</a>
@@ -265,8 +323,12 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="../js/config.js?v=15"></script>
-<script src="js/app.js?v=21"></script>
-<script src="js/settings.js?v=1"></script>
-<script src="js/driver.js?v=20"></script>
+<script src="js/app.js?v=22"></script>
+<script src="js/states.js?v=1"></script>
+<script src="js/art.js?v=1"></script>
+<script src="js/ui.js?v=1"></script>
+<script src="js/chat.js?v=1"></script>
+<script src="js/settings.js?v=2"></script>
+<script src="js/driver.js?v=21"></script>
 </body>
 </html>
