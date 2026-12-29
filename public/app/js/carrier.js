@@ -1,7 +1,8 @@
 /* Carrier portal.
  *
  * Walks the three steps in order: browse what is free, ask for the licence and
- * wait for the driver, then pay only once your own checks have come back.
+ * wait for the driver, then pay only once your own checks have come back. The
+ * hiring board follows each driver through them.
  * Every tier boundary is re-checked in Postgres, so nothing here is load
  * bearing for security — it exists to make the order obvious and the costs
  * honest.
@@ -17,6 +18,10 @@
   var carrier = null;
   var prices  = {};
   var labels  = {};     // category -> its name
+  var stamped = false;  // just verified: the stamp should be seen to land
+
+  var BENEFITS = ['Health insurance', '401(k)', 'Paid vacation', 'Sign-on bonus', 'Weekly pay',
+                  'Paid orientation', 'Detention pay', 'No-touch freight', 'Pets allowed', 'Riders allowed'];
 
   function verified() { return carrier && carrier.status === 'verified'; }
   function money(c) { return '$' + (c / 100).toFixed(c % 100 ? 2 : 0); }
@@ -278,6 +283,8 @@
     A.rpc('verify_carrier_code', { p_code: A.one('#v-code').value.trim() })
       .then(function (ok) {
         if (ok === false) throw new Error('That code is not right. After 5 wrong tries you will need a new one.');
+        stamped = true;
+        A.toast('Your company is verified.');
         return reload().then(fill);   // names appear now
       })
       .catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
@@ -297,177 +304,356 @@
     }).catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
   }
 
+  /* ════════════════════ start ════════════════════ */
+
+  var deals = [], offers = [], interest = [], people = {}, chats = [], about = null, onBoard = 0;
+
+  // The one thing worth doing next, most urgent first.
+  function next() {
+    function deal(f) { return deals.filter(f)[0]; }
+    var u = deal(unanswered), a = deal(function (x) { return stage(x) === 'approved'; });
+    var c = chats.filter(function (x) { return x.unread; })[0];
+    var i = interest.filter(function (x) { return !dealOf(x.driver_id); })[0];
+    return u ? { icon: 'bell', title: 'Did you reach ' + called(u) + '?', text: 'Answer in time, or they go back on the board for other companies.', label: 'Answer', go: 'hiring' }
+      : a ? { icon: 'requests', title: called(a) + ' said yes', text: 'Run your MVR and PSP with their CDL details, then unlock the phone number.', label: 'Open', go: 'hiring' }
+      : c ? { icon: 'chat', title: c.name + ' wrote to you', text: c.last, label: 'Read it', go: 'chat' }
+      : i ? { icon: 'offers', title: 'A driver is interested in your offer', text: 'See how well they fit, then ask for their CDL.', label: 'See who', go: 'offers' }
+      : !about ? { icon: 'company', title: 'Tell drivers who you are', text: 'Your pay, trucks and home time. Drivers read this before they say yes.', label: 'Fill it in', go: 'company' }
+      : !offers.length ? { icon: 'offers', title: 'Post your first offer', text: 'Drivers see how well they fit it, and every driver gets a score out of ten for you.', label: 'New offer', go: 'offers' }
+      : { icon: 'find', title: 'Find your next driver', text: onBoard + (onBoard === 1 ? ' driver is' : ' drivers are') + ' on the board now. Asking for a CDL is free.', label: 'Find drivers', go: 'find' };
+  }
+
+  function start() {
+    if (!carrier) return;
+    A.one('#st-hello').textContent = A.hello();
+    A.one('#st-sub').textContent = verified() ? 'Here is where your hiring stands today.' : 'Look around freely. Confirm your company to buy credits and call drivers.';
+    var door = A.one('#st-door'), key = carrier.id + carrier.status;
+    if (door.dataset.key !== key) {
+      door.dataset.key = key;
+      door.innerHTML = A.door(Object.assign({}, carrier, { verified: verified() }), stamped);
+      stamped = false;
+    }
+    var steps = [['your company is registered', true], ['confirm your company', verified()], ['fill in your profile', !!about],
+                 ['post an offer', offers.length > 0], ['ask for a CDL', deals.length > 0], ['reach a driver', deals.some(function (x) { return x.u; })]];
+    var left = steps.filter(function (s) { return !s[1]; });
+    A.one('#st-setup').textContent = left.length ? 'Next on the road: ' + left[0][0] : 'You are up and running';
+    A.one('#st-left').textContent = left.length ? (steps.length - left.length) + ' of ' + steps.length : '';
+    A.road(A.one('#st-road'), Math.round((steps.length - left.length) / steps.length * 100), (about && about.equipment[0]) || (offers[0] || {}).equipment || 'Dry Van');
+
+    A.one('#st-next').innerHTML = A.next(next());
+    A.count(A.one('#n-drivers'), onBoard);
+    A.count(A.one('#n-answer'), deals.filter(function (x) { return unanswered(x) || stage(x) === 'approved'; }).length);
+    A.count(A.one('#n-interest'), interest.length);
+    A.count(A.one('#n-chat'), chats.reduce(function (n, c) { return n + c.unread; }, 0));
+
+    var n = [];
+    deals.forEach(function (x) {
+      if (x.u) n.push({ at: x.u.hired_at || x.u.unlocked_at, icon: 'phone', text: x.u.hired_at ? 'You hired ' + called(x) : 'You unlocked ' + called(x), go: 'hiring' });
+      if (x.r && x.r.decided_at) n.push({ at: x.r.decided_at, icon: 'requests', text: called(x) + (x.r.status === 'declined' ? ' declined your request' : ' approved your request'), go: 'hiring' });
+    });
+    interest.forEach(function (i) { n.push({ at: i.created_at, icon: 'offers', text: 'Interest in “' + (offerOf(i.offer_id) || {}).title + '”', go: 'offers' }); });
+    chats.forEach(function (c) { if (c.last && !c.mine) n.push({ at: c.at, icon: 'chat', text: c.name + ': ' + c.last, go: 'chat' }); });
+    A.one('#st-news').innerHTML = A.news(n);
+  }
+
   /* ════════════════════ find ════════════════════ */
 
+  var found = [], fits = null, looked = {};
+
   function supply() {
-    return A.rpc('category_supply').then(function (rows) {
+    return Promise.all([A.rpc('category_supply'), A.rpc('drivers_by_state').catch(function () { return {}; })]).then(function (res) {
+      var rows = res[0] || [], states = Array.isArray(res[1]) ? {} : res[1] || {}, f = A.one('#f-category'), was = f.value;
       prices = {};
-      (rows || []).forEach(function (r) { prices[r.category] = r; labels[r.category] = r.label; });
+      rows.forEach(function (r) { prices[r.category] = r; labels[r.category] = r.label; });
+      onBoard = Object.keys(states).reduce(function (n, k) { return n + states[k]; }, 0);
 
-      A.one('#supply').innerHTML = (rows || []).map(function (r) {
-        var sap = r.category === 'sap';
-        return '<div class="pack' + (sap && r.available > 0 ? ' star' : '') + '">' +
-          '<div class="pc">' + A.esc(r.available) + '</div>' +
-          '<div class="pp">' + A.esc(r.label || A.title(r.category)) + '</div>' +
-          '<div class="pp" style="margin-top:6px;color:var(--fg-faint)">' +
-            'from ' + A.esc(r.credits) + ' credits to reveal</div>' +
-          (sap && r.available > 0 ? '<span class="ps tag ok">High demand</span>' : '') +
-        '</div>';
+      A.one('#map').innerHTML = A.art.map(states);
+      A.one('#map-say').textContent = onBoard ? 'Tap a state to see its drivers.' : 'States light up as drivers join.';
+      A.one('#supply').innerHTML = rows.map(function (r) {
+        var hot = r.category === 'sap' && r.available > 0;
+        return '<button type="button" class="pack' + (hot ? ' star' : '') + '" data-cat="' + A.esc(r.category) + '" aria-pressed="false">' +
+          '<span class="pc">' + A.esc(r.available) + '</span>' +
+          '<span class="pp">' + A.esc(r.label || A.title(r.category)) + '</span>' +
+          '<span class="pp" style="color:var(--fg-faint)">from ' + A.esc(r.credits) + ' credits</span>' +
+          (hot ? '<span class="ps tag ok">High demand</span>' : '') + '</button>';
       }).join('');
-
-      var sel = '<option value="">Any</option>' + (rows || []).map(function (r) {
-        return '<option value="' + A.esc(r.category) + '">' +
-               A.esc(r.label || A.title(r.category)) + ' · from ' + r.credits + ' credits</option>';
+      f.innerHTML = '<option value="">Any</option>' + rows.map(function (r) {
+        return '<option value="' + A.esc(r.category) + '">' + A.esc(r.label || A.title(r.category)) + ' · from ' + r.credits + ' credits</option>';
       }).join('');
-      A.one('#f-category').innerHTML = sel;
+      f.value = was;
+      chips('#c-categories', rows.map(function (r) { return r.category; }), labels);
+      drawCompany();
     });
   }
 
+  function filters() {
+    return { category: A.one('#f-category').value, state: A.one('#f-state').value.trim().toUpperCase(), exp: A.one('#f-exp').value,
+             equipment: A.one('#f-equipment').value, route: A.one('#f-route').value, sap: A.one('#f-sap').checked ? '1' : '' };
+  }
+
   function search() {
-    var btn = A.one('#f-search');
+    var btn = A.one('#f-search'), f = filters(), ready = A.one('#f-ready').value;
     A.busy(btn, true, 'Searching');
 
     var q = sb.from('driver_search').select('*').order('last_active_at', { ascending: false }).limit(60);
-    var cat = A.one('#f-category').value;
-    var st  = A.one('#f-state').value.trim().toUpperCase();
-    var exp = A.one('#f-exp').value;
-    var eq  = A.one('#f-equipment').value;
-    var rt  = A.one('#f-route').value;
-
-    if (cat) q = q.contains('categories', [cat]);
-    if (st)  q = q.eq('state', st);
-    if (exp) q = q.gte('years_exp', Number(exp));
-    if (eq)  q = q.contains('equipment', [eq]);
-    if (rt)  q = q.contains('routes', [rt]);
-    if (A.one('#f-sap').checked)  q = q.eq('sap_status', true);
+    if (f.category)  q = q.contains('categories', [f.category]);
+    if (f.state)     q = q.eq('state', f.state);
+    if (f.exp)       q = q.gte('years_exp', Number(f.exp));
+    if (f.equipment) q = q.contains('equipment', [f.equipment]);
+    if (f.route)     q = q.contains('routes', [f.route]);
+    if (f.sap)       q = q.eq('sap_status', true);
+    if (ready)       q = q.lte('ready_on', new Date(Date.now() + ready * 864e5).toISOString().slice(0, 10));
     if (A.one('#f-free').checked) q = q.eq('in_contact', false);
 
-    return q.then(function (r) {
-      A.busy(btn, false);
-      if (r.error) throw r.error;
-      var rows = r.data || [];
-      var host = A.one('#results');
+    A.all('#map .has').forEach(function (g) { var on = g.dataset.st === f.state; g.classList.toggle('on', on); g.setAttribute('aria-pressed', on); });
+    A.all('#supply [data-cat]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.cat === f.category); });
 
-      if (!rows.length) {
-        host.innerHTML = '<div class="empty"><h3>Nothing matches that yet</h3>' +
-          '<p>Try widening the filters. The board is new and fills as drivers join.</p></div>';
-        return;
-      }
-      host.innerHTML = '<p class="hint" style="margin:0 0 12px">' + rows.length +
-        (rows.length === 1 ? ' driver' : ' drivers') + ' match. ' + (verified() ? '' : 'First names appear ' +
-        'once your company is confirmed. ') + 'Phone numbers and emails stay hidden until you ' +
-        'have checked the driver and paid.</p>' + rows.map(dcard).join('');
-      A.all('[data-ask]').forEach(function (b) { b.addEventListener('click', askCdl); });
+    var offer = A.one('#f-offer').value;
+    return Promise.all([q, offer ? A.rpc('fit_for_offer', { p_offer: offer }) : null]).then(function (res) {
+      A.busy(btn, false);
+      if (res[0].error) throw res[0].error;
+      found = res[0].data || [];
+      fits = res[1];
+      show();
     }).catch(function (err) {
       A.busy(btn, false);
       A.one('#results').innerHTML = '<div class="note bad">' + A.esc(A.clean(err)) + '</div>';
     });
   }
 
-  function dcard(d) {
-    var p = prices[d.category] || {};
-
-    return '<div class="dcard">' + A.driverCard(d, labels) +
-      '<div class="foot">' + (d.in_contact
-        ? '<span class="tag warn">In contact with another carrier</span>'
-        : '<p class="hint">Asking costs nothing. You need ' + A.esc(p.credits || '?') +
-          ' credits on account to ask, and they are only spent later if you decide to call.</p>' +
-          '<button class="b sm" data-ask="' + A.esc(d.id) + '">Request CDL · free</button>') +
-      '</div>' +
-    '</div>';
+  function show() {
+    var host = A.one('#results');
+    if (!found.length) {
+      host.innerHTML = A.empty('road', 'Nothing matches that yet', 'Try fewer filters, or press “Save and alert me” and we will tell you when a driver like this joins.');
+      return;
+    }
+    var rows = found.slice();
+    if (fits) rows.sort(function (a, b) { return ((fits[b.id] || {}).score || 0) - ((fits[a.id] || {}).score || 0); });
+    host.innerHTML = '<p class="hint" style="margin:0 0 14px">' + rows.length +
+      (rows.length === 1 ? ' driver matches. ' : ' drivers match. ') + (verified() ? '' : 'First names appear once your company is confirmed. ') +
+      'Phone numbers and emails stay hidden until you have checked the driver and paid.</p>' +
+      '<div class="deck">' + rows.map(dcard).join('') + '</div>';
   }
 
-  function askCdl() {
-    var btn = this, id = btn.dataset.ask;
+  function dcard(d) {
+    var p = prices[d.category] || {}, x = dealOf(d.id), at = x && stage(x);
+    return '<div class="dcard" data-driver="' + A.esc(d.id) + '">' + A.driverCard(d, labels, fits && fits[d.id]) +
+      '<div class="foot">' +
+        (at && at !== 'closed'
+          ? '<span class="tag ok">' + (at === 'asked' ? 'Requested, waiting on the driver' : COLS[at][0]) + '</span><button class="b sm ghost" type="button" data-deal="' + A.esc(d.id) + '">Open</button>'
+        : d.in_contact ? '<span class="tag warn">In contact with another carrier</span>'
+        : '<p class="hint">Asking is free. You need ' + A.esc(p.credits || '?') + ' credits on account, spent only if you decide to call.</p>' +
+          '<button class="b sm" type="button" data-ask="' + A.esc(d.id) + '">Request CDL · free</button>') +
+      '</div></div>';
+  }
+
+  // The driver is told how many companies looked, never which.
+  function look(id) {
+    if (looked[id]) return;
+    looked[id] = true;
+    A.rpc('note_view', { p_driver: id }).catch(function () {});
+  }
+
+  function askCdl(btn) {
+    var id = btn.dataset.ask, offer = btn.dataset.offer || A.one('#f-offer').value;
+    look(id);
     A.busy(btn, true);
-    A.rpc('request_cdl', { p_driver: id }).then(function () {
-      btn.outerHTML = '<span class="tag ok">Requested — waiting on the driver</span>';
-      return requests();
-    }).catch(function (err) {
+    return A.rpc('request_cdl', offer ? { p_driver: id, p_offer: offer } : { p_driver: id }).then(function () {
+      A.toast('Asked. We will tell you when the driver answers.');
+      A.nudge();
+      return board();
+    }).then(function () { show(); drawOffers(); }).catch(function (err) {
       A.busy(btn, false);
       var m = A.clean(err);
-      if (/insufficient credits/i.test(m)) {
-        m = m + '. Top up under Credits — nothing is charged until you unlock a driver.';
-      }
-      alert(m);
+      if (/insufficient credits/i.test(m)) m += '. Top up under Credits. Nothing is charged until you unlock a driver.';
+      A.toast(m, true);
     });
   }
 
-  /* ════════════════════ requests ════════════════════ */
+  /* saved searches */
 
-  function requests() {
-    return sb.from('cdl_requests').select('*').order('requested_at', { ascending: false })
-      .then(function (r) {
-        if (r.error) throw r.error;
-        var rows = r.data || [];
-        A.pip('requests', rows.filter(function (x) { return x.status === 'pending'; }).length);
-
-        var host = A.one('#req-list');
-        if (!rows.length) {
-          host.innerHTML = '<div class="empty"><h3>No requests yet</h3>' +
-            '<p>Find a driver whose experience and equipment fit, then ask for their CDL.</p></div>';
-          return;
+  function nameIt(f) {
+    var bits = [f.category && labels[f.category], f.sap && f.category !== 'sap' && 'SAP', f.equipment, f.route,
+                f.exp && f.exp + '+ years', f.state && 'in ' + ((A.art.STATES[f.state] || [f.state])[0])].filter(Boolean);
+    return bits.join(', ') || 'Any driver';
+  }
+  function saved() {
+    return sb.from('saved_searches').select('*').order('created_at').then(function (r) {
+      var rows = r.data || [], host = A.one('#saved');
+      host.innerHTML = rows.length ? 'Alerts on:' + rows.map(function (s) {
+        return '<span><button type="button" data-use="' + A.esc(s.id) + '">' + A.esc(s.name) + '</button>' +
+          '<button type="button" data-drop="' + A.esc(s.id) + '" aria-label="Remove ' + A.esc(s.name) + '">' + A.art.icon('close') + '</button></span>'; }).join('') : '';
+      host.onclick = function (e) {
+        var use = e.target.closest('[data-use]'), drop = e.target.closest('[data-drop]');
+        if (use) {
+          var f = rows.filter(function (s) { return s.id === use.dataset.use; })[0].filters;
+          ['category', 'state', 'exp', 'equipment', 'route'].forEach(function (k) { A.one('#f-' + k).value = f[k] || ''; });
+          A.one('#f-sap').checked = !!f.sap;
+          search();
         }
-        var ids = rows.map(function (x) { return x.driver_id; });
-        return sb.from('driver_search').select('*').in('id', ids).then(function (d) {
-          var by = {};
-          (d.data || []).forEach(function (x) { by[x.id] = x; });
-          host.innerHTML = rows.map(function (x) { return rcard(x, by[x.driver_id]); }).join('');
-          A.all('[data-cdl]').forEach(function (b) { b.addEventListener('click', showCdl); });
-          A.all('[data-unlock]').forEach(function (b) { b.addEventListener('click', unlock); });
-        });
-      });
+        if (drop) A.rpc('drop_search', { p_id: drop.dataset.drop }).then(saved).catch(function (x) { A.toast(A.clean(x), true); });
+      };
+    });
+  }
+  function saveSearch() {
+    var btn = this, f = filters();
+    A.busy(btn, true);
+    A.rpc('save_search', { p_name: nameIt(f), p_filters: f }).then(function () {
+      A.toast('Saved. We will tell you when a new driver matches, once a day at most.');
+      return saved();
+    }).catch(function (e) { A.toast(A.clean(e), true); }).then(function () { A.busy(btn, false); });
   }
 
-  function rcard(r, d) {
-    var p = d ? (prices[d.category] || {}) : {};
-    var name  = d ? [d.first_name, d.last_name].filter(Boolean).join(' ') : '';
-    var about = d ? A.exp(d) + ' · ' + [d.city, d.state].filter(Boolean).join(', ') : '';
+  /* ════════════════════ hiring board ════════════════════ */
 
-    var head = '<div class="card-h"><div><h3>' + A.esc(name || about || 'This driver is no longer listed') + '</h3>' +
-      '<p class="lede" style="font-size:13px">' + (name ? A.esc(about) + ' · asked ' : 'Asked ') + A.esc(A.ago(r.requested_at)) + '</p></div>' +
-      '<div class="spacer"></div>' + statusTag(r) + '</div>';
+  var COLS = {
+    asked:    ['Requested', 'The driver decides. Free.'],
+    approved: ['CDL approved', 'Run your MVR and PSP, then unlock.'],
+    talking:  ['Unlocked', 'Call them, and tell us how it went.'],
+    hired:    ['Hired', 'Welcome aboard.']
+  };
 
-    var body = '';
-    if (r.status === 'pending') {
-      body = '<div class="note">Waiting on the driver. They see your legal name, USDOT and ' +
-             'whether we could verify you, and they decide. Nothing is charged either way.</div>';
-    } else if (r.status === 'approved' && (!r.expires_at || new Date(r.expires_at) > new Date())) {
-      body =
-        '<div class="note ok"><b>Approved.</b> Run your MVR and PSP with the details below. ' +
-          'You have until ' + A.esc(A.date((r.expires_at || '').slice(0, 10))) + '.</div>' +
-        '<div class="btn-row">' +
-          '<button class="b ghost sm" data-cdl="' + A.esc(r.driver_id) + '">Show licence details</button>' +
-          (d ? '<button class="b sm" data-unlock="' + A.esc(r.driver_id) + '">' +
-               'Checks passed — unlock contact · ' + A.esc(p.credits || '?') + ' credits</button>' : '') +
-        '</div>' +
-        '<div id="cdl-' + A.esc(r.driver_id) + '"></div>' +
-        (r.consent_text ? '<p class="hint">The driver agreed to: “' + A.esc(r.consent_text) + '”</p>' : '');
+  function dealOf(id) { return deals.filter(function (x) { return x.id === id; })[0]; }
+  function offerOf(id) { return offers.filter(function (o) { return o.id === id; })[0]; }
+  function over(r) { return r.expires_at && new Date(r.expires_at) < new Date(); }
+  function stage(x) {
+    if (x.u) return x.u.outcome === 'hired' ? 'hired' : x.u.outcome === 'passed' ? 'closed' : 'talking';
+    if (over(x.r)) return 'closed';
+    return x.r.status === 'pending' ? 'asked' : x.r.status === 'approved' ? 'approved' : 'closed';
+  }
+  function unanswered(x) { return !!x.u && !x.u.outcome && x.u.status === 'active' && !x.u.contact_confirmed_at; }
+  function called(x) {
+    var d = people[x.id];
+    return x.name || (d ? [d.first_name, d.last_name].filter(Boolean).join(' ') || 'Driver in ' + (d.city || d.state) : 'A driver');
+  }
+  function line(d) { return d ? A.exp(d) + ' · ' + [d.city, d.state].filter(Boolean).join(', ') : 'No longer listed'; }
+
+  // Fetch the cards of drivers we do not have yet.
+  function meet(ids) {
+    var want = ids.filter(function (id, i) { return !people[id] && ids.indexOf(id) === i; });
+    if (!want.length) return Promise.resolve();
+    return sb.from('driver_search').select('*').in('id', want).then(function (r) { (r.data || []).forEach(function (d) { people[d.id] = d; }); });
+  }
+
+  function board() {
+    return Promise.all([
+      sb.from('cdl_requests').select('*').order('requested_at', { ascending: false }),
+      sb.from('contact_unlocks').select('*').order('unlocked_at', { ascending: false }),
+      A.chat.load().catch(function () { return []; })
+    ]).then(function (res) {
+      if (res[0].error) throw res[0].error;
+      if (res[1].error) throw res[1].error;
+      var by = {};
+      function at(id) { return by[id] || (by[id] = { id: id, r: null, u: null, name: '' }); }
+      (res[0].data || []).forEach(function (r) { var x = at(r.driver_id); x.r = x.r || r; });
+      (res[1].data || []).forEach(function (u) { var x = at(u.driver_id); x.u = x.u || u; });
+      res[2].forEach(function (c) { if (by[c.driver_id]) by[c.driver_id].name = c.name; });
+      deals = Object.keys(by).map(function (k) { return by[k]; });
+      return meet(Object.keys(by));
+    }).then(drawBoard);
+  }
+
+  function drawBoard() {
+    A.pip('hiring', deals.filter(function (x) { return unanswered(x) || stage(x) === 'approved'; }).length);
+    var host = A.one('#board');
+    if (!deals.length) {
+      host.innerHTML = A.empty('ask', 'Your hiring board starts here', 'Ask a driver for their CDL and follow them from here: requested, approved, unlocked, hired.', 'Find drivers', 'find');
+      return start();
+    }
+    var old = deals.filter(function (x) { return stage(x) === 'closed'; });
+    host.innerHTML = '<div class="board">' + Object.keys(COLS).map(function (k) {
+      var l = deals.filter(function (x) { return stage(x) === k; });
+      var hot = k === 'approved' ? l.length : k === 'talking' ? l.filter(unanswered).length : 0;
+      return '<section class="col' + (hot ? ' busy' : '') + '" data-col="' + k + '"><h3>' + COLS[k][0] + '<span>' + l.length + '</span></h3><p>' + COLS[k][1] + '</p>' + l.map(bcard).join('') + '</section>';
+    }).join('') + '</div>' +
+      (old.length ? '<details class="card closed"><summary>Closed (' + old.length + ')</summary><div class="deck">' + old.map(bcard).join('') + '</div></details>' : '');
+    start();
+    if (A.sheetOn() && dealOf(A.sheetOn())) detail(A.sheetOn());
+  }
+
+  function bcard(x) {
+    var k = stage(x), t = k === 'talking' ? talkTag(x.u) : k === 'closed' ? closedTag(x) : null;
+    var o = x.r && offerOf(x.r.offer_id);
+    return '<button type="button" class="bcard" data-deal="' + A.esc(x.id) + '"><b>' + A.esc(called(x)) + '</b>' +
+      '<small>' + A.esc(line(people[x.id])) + '</small>' + (unanswered(x) ? hold(x.u, 'sm') : '') +
+      (k === 'asked' ? '<small>Asked ' + A.esc(A.ago(x.r.requested_at)) + '</small>' : k === 'hired' ? '<small>' + A.esc(A.ago(x.u.hired_at)) + '</small>' : '') +
+      (o ? '<small>For “' + A.esc(o.title) + '”</small>' : '') + (t ? '<span class="tag ' + t[0] + '">' + A.esc(t[1]) + '</span>' : '') + '</button>';
+  }
+  function hold(u, size) {
+    var ms = new Date(u.prompt_due_at) - Date.now(), h = Math.max(0, Math.ceil(ms / 36e5));
+    return A.ring(ms / (48 * 36e5), h + 'h', 'hold ' + (size || ''));
+  }
+  function talkTag(u) { return unanswered({ u: u }) ? ['warn', 'Answer needed'] : u.status === 'released' ? ['', 'Released'] : ['ok', 'Confirmed']; }
+  function closedTag(x) {
+    if (x.u) return ['', 'Not a fit'];
+    if (x.r.status === 'declined') return ['', 'Declined'];
+    return x.r.status === 'revoked' ? ['', 'Withdrawn'] : ['', 'Expired'];
+  }
+
+  /* one driver, in the side sheet */
+
+  function detail(id, roll) {
+    var x = dealOf(id), d = people[id];
+    if (!x) return;
+    look(id);
+    var k = stage(x), p = d ? prices[d.category] || {} : {}, r = x.r, body = '';
+
+    if (k === 'asked') {
+      body = '<div class="note"><b>Waiting on the driver.</b> They see your legal name, USDOT and whether we could verify you, ' +
+             'and they decide. Nothing is charged either way.</div>';
+    } else if (k === 'approved') {
+      body = '<div class="note ok"><b>Approved.</b> Run your MVR and PSP with the details below. ' +
+               'You have until ' + A.esc(A.date((r.expires_at || '').slice(0, 10))) + '.</div>' +
+             '<div class="btn-row"><button class="b ghost" type="button" data-cdl="' + A.esc(id) + '">Show licence details</button></div>' +
+             '<div id="cdl-' + A.esc(id) + '"></div>' +
+             (r.consent_text ? '<p class="hint">The driver agreed to: “' + A.esc(r.consent_text) + '”</p>' : '') +
+             (d ? '<div class="btn-row"><button class="b full" type="button" data-unlock="' + A.esc(id) + '">' +
+                  'Checks passed: unlock contact · ' + A.esc(p.credits || '?') + ' credits</button></div>' : '');
+    } else if (x.u) {
+      body = '<div id="contact-' + A.esc(id) + '"><span class="spin"></span></div>' + talk(x) + '<div id="refund-' + A.esc(x.u.id) + '"></div>';
     } else if (r.status === 'declined') {
-      body = '<div class="note">The driver declined. Asking again will not change that — ' +
+      body = '<div class="note">The driver declined. Asking again will not change that, ' +
              'and repeatedly asking the same driver is not something we allow.</div>';
     } else if (r.status === 'revoked') {
       body = '<div class="note warn">The driver withdrew permission. You can no longer read their licence.</div>';
     } else {
       body = '<div class="note">Expired after 30 days.</div>';
     }
-    return '<div class="card">' + head + body + '</div>';
+    var b = A.sheet(called(x), body + (d ? '<div class="dcard" style="margin-top:22px">' + A.driverCard(d, labels) + '</div>' : ''));
+    A.sheetOn(id);
+    if (x.u) { reveal(x, roll); refundBox(x.u); }
+    return b;
   }
 
-  function statusTag(r) {
-    var m = { pending: ['warn', 'Waiting on driver'], approved: ['ok', 'Approved'],
-              declined: ['bad', 'Declined'], revoked: ['bad', 'Withdrawn'], expired: ['', 'Expired'] };
-    var t = m[r.status] || ['', A.title(r.status)];
-    return '<span class="tag ' + t[0] + '">' + A.esc(t[1]) + '</span>';
+  function talk(x) {
+    var u = x.u, out = '';
+    if (unanswered(x)) {
+      out = '<div class="note warn" style="display:flex;gap:14px;align-items:flex-start">' + hold(u) + '<div><b>Did you contact this driver?</b> ' + A.esc(A.until(u.prompt_due_at)) + ' to answer.<br>' +
+          'Not contacting the driver within 48 hours may release their “in contact” flag, ' +
+          'and the driver will then be able to apply for other jobs. You keep their ' +
+          'details either way — this only decides whether other carriers may approach them.</div></div>' +
+        '<div class="btn-row"><button class="b" type="button" data-confirm="' + A.esc(u.id) + '">Yes, I contacted them</button></div>';
+    } else if (u.outcome === 'hired') {
+      out = '<div class="note ok"><b>Hired.</b> We told the driver, so they can take their profile off the board.</div>';
+    } else if (u.outcome === 'passed') {
+      out = '<div class="note">Not a fit. The driver is back on the board. Their details stay yours.</div>';
+    } else if (u.status === 'released') {
+      out = '<div class="note">Released back to the board — you did not confirm in time. Their details stay yours.</div>';
+    } else if (u.contact_confirmed_at) {
+      out = '<div class="note ok">Confirmed. Held for you until ' + A.esc(A.date((u.lock_expires_at || '').slice(0, 10))) + '.</div>';
+    }
+    return out + '<h3>How did it go?</h3><div class="btn-row" style="margin-top:10px">' +
+      (u.outcome === 'hired' ? '' : '<button class="b go" type="button" data-out="hired">We hired them</button>') +
+      (u.outcome === 'passed' ? '' : '<button class="b ghost" type="button" data-out="passed">' + (u.outcome === 'hired' ? 'It did not work out' : 'Not a fit') + '</button>') + '</div>';
   }
 
-  function showCdl() {
-    var btn = this, id = btn.dataset.cdl;
+  function showCdl(btn) {
+    var id = btn.dataset.cdl;
     A.busy(btn, true);
     A.rpc('get_driver_cdl', { p_driver: id }).then(function (rows) {
       A.busy(btn, false);
       var c = rows && rows[0];
-      if (!c) { alert('No licence details on file for this driver yet.'); return; }
+      if (!c) { A.toast('No licence details on file for this driver yet.', true); return; }
       A.one('#cdl-' + id).innerHTML =
         '<div class="dl" style="margin-top:12px">' +
           '<div><dt>Name</dt><dd>' + A.esc([c.first_name, c.last_name].filter(Boolean).join(' ')) + '</dd></div>' +
@@ -481,96 +667,29 @@
         'the one pulling those reports, so the FCRA disclosure and written authorisation ' +
         'are yours to get — the driver consented to us passing these details to you, ' +
         'which is not the same thing.</p>';
-    }).catch(function (err) { A.busy(btn, false); alert(A.clean(err)); });
+    }).catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
   }
 
-  /* ════════════════════ unlock + contacts ════════════════════ */
-
-  function unlock() {
-    var btn = this, id = btn.dataset.unlock;
-    if (!verified()) { alert('Verify your company before unlocking contact details.'); return; }
-
-    if (!confirm(
-      'Unlock this driver\'s phone and email?\n\n' +
-      'The credits are spent now and are not refunded if the driver turns you down.\n\n' +
-      'We will ask whether you reached them. If you do not answer within 48 hours the ' +
-      'driver goes back on the board and can take other offers — you keep their details ' +
-      'either way.')) return;
-
-    A.busy(btn, true);
-    A.rpc('unlock_contact', { p_driver: id }).then(function () {
-      return Promise.all([reload(), requests(), contacts()]);
-    }).then(function () {
-      A.all('.tab').filter(function (t) { return t.dataset.panel === 'contacts'; })[0].click();
+  function unlock(btn) {
+    var id = btn.dataset.unlock, p = prices[(people[id] || {}).category] || {};
+    if (!verified()) { A.toast('Verify your company before unlocking contact details.', true); return; }
+    A.ask({ title: 'Unlock phone and email?', yes: 'Unlock · ' + (p.credits || '?') + ' credits', text: [
+      'The credits are spent now and are not refunded if the driver turns you down.',
+      'We will ask whether you reached them. If you do not answer within 48 hours the driver goes back on the board and can take other offers. You keep their details either way.'] })
+    .then(function (yes) {
+      if (!yes) return null;
+      A.busy(btn, true);
+      return A.rpc('unlock_contact', { p_driver: id }).then(function () {
+        A.nudge();
+        return Promise.all([reload(), board()]);
+      }).then(function () { detail(id, true); });
     }).catch(function (err) {
       A.busy(btn, false);
       var m = A.clean(err);
       if (/insufficient credits/i.test(m)) m += '. Top up under Credits.';
       if (/already in contact/i.test(m)) m = 'Another carrier reached this driver first. Nothing was charged.';
-      alert(m);
+      A.toast(m, true);
     });
-  }
-
-  function contacts() {
-    return sb.from('contact_unlocks').select('*').order('unlocked_at', { ascending: false })
-      .then(function (r) {
-        if (r.error) throw r.error;
-        var rows = r.data || [];
-        var due = rows.filter(function (x) {
-          return x.status === 'active' && !x.contact_confirmed_at;
-        });
-        A.pip('contacts', due.length);
-
-        var host = A.one('#contact-list');
-        if (!rows.length) {
-          host.innerHTML = '<div class="empty"><h3>Nothing unlocked yet</h3>' +
-            '<p>Unlocked drivers appear here with their phone number.</p></div>';
-          return;
-        }
-        host.innerHTML = rows.map(ccard).join('');
-        A.all('[data-reveal]').forEach(function (b) { b.addEventListener('click', reveal); });
-        A.all('[data-confirm]').forEach(function (b) { b.addEventListener('click', confirmContact); });
-        rows.forEach(function (x) { autoReveal(x.driver_id); refundBox(x); });
-      });
-  }
-
-  function ccard(u) {
-    var pending = u.status === 'active' && !u.contact_confirmed_at;
-    var prompt = '';
-
-    if (pending) {
-      prompt =
-        '<div class="note warn">' +
-          '<b>Did you contact this driver?</b> ' + A.esc(A.until(u.prompt_due_at)) + ' to answer.<br>' +
-          'Not contacting the driver within 48 hours may release their “in contact” flag, ' +
-          'and the driver will then be able to apply for other jobs. You keep their ' +
-          'details either way — this only decides whether other carriers may approach them.' +
-        '</div>' +
-        '<div class="btn-row">' +
-          '<button class="b sm" data-confirm="' + A.esc(u.id) + '">Yes, I contacted them</button>' +
-        '</div>';
-    } else if (u.status === 'released') {
-      prompt = '<div class="note">Released back to the board — you did not confirm in time. ' +
-               'Their details below are still yours.</div>';
-    } else if (u.contact_confirmed_at) {
-      prompt = '<div class="note ok">Confirmed. Held for you until ' +
-               A.esc(A.date((u.lock_expires_at || '').slice(0, 10))) + '.</div>';
-    }
-
-    return '<div class="card">' +
-      '<div class="card-h"><div>' +
-        '<h3 id="name-' + A.esc(u.driver_id) + '">Driver</h3>' +
-        '<p class="lede" style="font-size:13px">Unlocked ' + A.esc(A.ago(u.unlocked_at)) +
-          ' · ' + A.esc(u.credits_spent) + ' credits</p>' +
-      '</div><div class="spacer"></div>' +
-        (pending ? '<span class="tag warn">Answer needed</span>'
-                 : u.status === 'released' ? '<span class="tag">Released</span>'
-                 : '<span class="tag ok">Confirmed</span>') +
-      '</div>' +
-      '<div id="contact-' + A.esc(u.driver_id) + '"><span class="spin"></span></div>' +
-      prompt +
-      '<div id="refund-' + A.esc(u.id) + '"></div>' +
-    '</div>';
   }
 
   // Whether this unlock can be claimed back is a server decision -- it depends
@@ -578,14 +697,12 @@
   // on their refund history. The page asks rather than guesses.
   function refundBox(u) {
     if (u.refunded_at) {
-      A.one('#refund-' + u.id).innerHTML =
-        '<div class="note ok">Refunded. You keep their details.</div>';
+      A.one('#refund-' + u.id).innerHTML = '<div class="note ok">Refunded. You keep their details.</div>';
       return;
     }
     A.rpc('refund_eligibility', { p_unlock: u.id }).then(function (rows) {
       var e = rows && rows[0], host = A.one('#refund-' + u.id);
       if (!e || !host) return;
-
       if (!e.can_claim) {
         // Only worth saying while the clock is still running.
         if (e.reason && /can claim this back from|with support|Support reviewed/.test(e.reason)) {
@@ -605,66 +722,248 @@
           '<input class="note-in" id="rwhy-' + u.id +
             '" placeholder="When did you call, and on what number?">' +
           '<button class="b sm ghost" data-refund="' + u.id + '">Claim ' + e.credits + ' back</button>' +
-        '</div><div id="rmsg-' + u.id + '"></div>';
-
+        '</div>';
       host.querySelector('[data-refund]').addEventListener('click', function () {
         var btn = this;
         A.busy(btn, true);
-        A.rpc('claim_no_contact_refund', {
-          p_unlock: u.id,
-          p_detail: (A.one('#rwhy-' + u.id) || {}).value || ''
-        }).then(function (rows) {
-          var r = rows && rows[0];
-          A.say('#rmsg-' + u.id, r ? r.message : 'Done.', r && r.under_review ? 'warn' : 'ok');
-          btn.remove();
-          return Promise.all([reload(), contacts()]);
-        }).catch(function (err) {
-          A.busy(btn, false);
-          A.say('#rmsg-' + u.id, A.clean(err), 'bad');
-        });
+        A.rpc('claim_no_contact_refund', { p_unlock: u.id, p_detail: (A.one('#rwhy-' + u.id) || {}).value || '' }).then(function (rows) {
+          A.toast(rows && rows[0] ? rows[0].message : 'Done.');
+          return Promise.all([reload(), board()]);
+        }).catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
       });
     }).catch(function () { /* eligibility is advisory; never break the card */ });
   }
 
   // Paid for already, so there is nothing to gate behind another click.
-  function autoReveal(id) {
-    A.rpc('get_driver_contact', { p_driver: id }).then(function (rows) {
-      var c = rows && rows[0];
-      var host = A.one('#contact-' + id);
+  function reveal(x, roll) {
+    A.rpc('get_driver_contact', { p_driver: x.id }).then(function (rows) {
+      var c = rows && rows[0], host = A.one('#contact-' + x.id);
       if (!host) return;
       if (!c) { host.innerHTML = '<div class="note">Details unavailable.</div>'; return; }
-      var nm = A.one('#name-' + id);
-      if (nm && c.full_name) nm.textContent = c.full_name;
+      if (c.full_name) A.one('#sheet-h').textContent = c.full_name;
+      var tel = String(c.phone || '').replace(/[^\d+]/g, '');
       host.innerHTML =
-        '<div class="dl">' +
-          '<div><dt>Phone</dt><dd><a href="tel:' + A.esc(String(c.phone || '').replace(/[^\d+]/g, '')) +
-            '">' + A.esc(c.phone || '—') + '</a></dd></div>' +
-          '<div><dt>Email</dt><dd><a href="mailto:' + A.esc(c.email || '') + '">' +
-            A.esc(c.email || '—') + '</a></dd></div>' +
+        '<div class="dl" style="margin-top:0">' +
+          '<div><dt>Phone</dt><dd><a id="tel" href="tel:' + A.esc(tel) + '">' + A.esc(c.phone || '—') + '</a></dd></div>' +
+          '<div><dt>Email</dt><dd><a href="mailto:' + A.esc(c.email || '') + '">' + A.esc(c.email || '—') + '</a></dd></div>' +
           (c.city ? '<div><dt>Based in</dt><dd>' + A.esc([c.city, c.state].filter(Boolean).join(', ')) + '</dd></div>' : '') +
         '</div>' +
+        '<div class="btn-row"><a class="b" href="tel:' + A.esc(tel) + '" style="color:var(--page);text-decoration:none">Call</a>' +
+          '<button class="b ghost" type="button" data-chat="' + A.esc(x.u.id) + '">Write in chat</button></div>' +
         '<p class="hint">Call first. Most drivers do not check this site daily, and the ' +
         'ones who answer the phone are the ones still looking.</p>';
+      if (roll && c.phone) A.roll(A.one('#tel'), c.phone);
     }).catch(function () {
-      var host = A.one('#contact-' + id);
+      var host = A.one('#contact-' + x.id);
       if (host) host.innerHTML = '<div class="note">Details unavailable.</div>';
     });
   }
 
-  function reveal() { autoReveal(this.dataset.reveal); }
-
-  function confirmContact() {
-    var btn = this;
-    A.busy(btn, true);
-    A.rpc('confirm_contact', { p_unlock: btn.dataset.confirm })
-      .then(contacts)
-      .catch(function (err) { A.busy(btn, false); alert(A.clean(err)); });
+  function outcome(btn) {
+    var x = dealOf(A.sheetOn()), out = btn.dataset.out;
+    A.ask(out === 'hired'
+      ? { title: 'You hired ' + called(x) + '?', yes: 'Yes, hired', text: ['We tell the driver, so they can take their profile off the board. The credits for a driver you hired cannot be claimed back.'] }
+      : { title: 'Not a fit?', yes: 'Put them back', text: ['The driver goes back on the board for other companies now. You keep their details.'] })
+    .then(function (yes) {
+      if (!yes) return null;
+      A.busy(btn, true);
+      return A.rpc('set_outcome', { p_unlock: x.u.id, p_outcome: out }).then(function () {
+        A.nudge();
+        A.toast(out === 'hired' ? 'Congratulations on your new driver.' : 'Done. They are back on the board.');
+        return board();
+      });
+    }).catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
   }
+
+  function confirmContact(btn) {
+    A.busy(btn, true);
+    A.rpc('confirm_contact', { p_unlock: btn.dataset.confirm }).then(board)
+      .catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
+  }
+
+  // Cards are redrawn often, so their buttons are handled in one place.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-ask],[data-deal],[data-cdl],[data-unlock],[data-confirm],[data-out],[data-chat],[data-peek]');
+    if (!b || b.disabled) return;
+    var s = b.dataset;
+    if (s.ask) askCdl(b);
+    else if (s.deal) detail(s.deal);
+    else if (s.cdl) showCdl(b);
+    else if (s.unlock) unlock(b);
+    else if (s.confirm) confirmContact(b);
+    else if (s.out) outcome(b);
+    else if (s.chat) { A.shut(); A.chat.open(s.chat); }
+    else if (s.peek) peek(s.peek, s.offer);
+  });
+
+  /* ════════════════════ offers ════════════════════ */
+
+  var scores = {};    // offer id -> { driver id: fit }
+
+  function loadOffers() {
+    return Promise.all([
+      sb.from('carrier_offers').select('*').order('created_at', { ascending: false }),
+      sb.from('offer_interest').select('*').order('created_at', { ascending: false })
+    ]).then(function (res) {
+      if (res[0].error) throw res[0].error;
+      offers = res[0].data || [];
+      interest = res[1].data || [];
+      var sel = A.one('#f-offer'), was = sel.value, open = offers.filter(function (o) { return o.is_open; });
+      sel.innerHTML = '<option value="">No score</option>' + open.map(function (o) { return '<option value="' + A.esc(o.id) + '">' + A.esc(o.title) + '</option>'; }).join('');
+      sel.value = open.some(function (o) { return o.id === was; }) ? was : '';
+      A.one('#f-offer-box').hidden = !open.length;
+      var ids = interest.map(function (i) { return i.offer_id; }).filter(function (id, n, l) { return l.indexOf(id) === n; });
+      return Promise.all([meet(interest.map(function (i) { return i.driver_id; }))].concat(ids.map(function (id) {
+        return A.rpc('fit_for_offer', { p_offer: id }).then(function (f) { scores[id] = f || {}; }, function () {});
+      })));
+    }).then(function () { drawOffers(); start(); });
+  }
+
+  function drawOffers() {
+    A.pip('offers', interest.filter(function (i) { return !dealOf(i.driver_id); }).length);
+    var host = A.one('#offer-list');
+    if (!offers.length) {
+      host.innerHTML = A.empty('offer', 'Post your first offer', 'Say what the job is and what you pay. Drivers see how well they fit, and you see a score on every driver.') ;
+      host.firstChild.insertAdjacentHTML('beforeend', '<button class="b" type="button" data-edit="">New offer</button>');
+      return;
+    }
+    host.innerHTML = offers.map(function (o) {
+      var who = interest.filter(function (i) { return i.offer_id === o.id; });
+      return '<div class="card offer"><div class="top"><div><h3>' + A.esc(o.title) + '</h3><p class="hint" style="margin-top:3px">Posted ' + A.esc(A.ago(o.created_at)) + '</p></div>' +
+          (o.is_open ? '<span class="tag ok">Open</span>' : '<span class="tag">Closed</span>') + '</div>' +
+        A.offerTags(o, labels[o.category] || A.title(o.category)) + A.offerFacts(o) + (o.details ? '<p class="about" style="margin-top:0">' + A.esc(o.details) + '</p>' : '') +
+        (who.length ? '<ul class="who-in">' + who.map(function (i) {
+          var d = people[i.driver_id], f = (scores[o.id] || {})[i.driver_id], x = dealOf(i.driver_id);
+          return '<li>' + (f ? A.fit(f).replace('ring fit', 'ring fit sm') : '') + '<div><b>' + A.esc(d ? [d.first_name, d.last_name].filter(Boolean).join(' ') || 'Class A driver' : 'No longer listed') + '</b>' +
+            '<small>' + A.esc(line(d)) + ' · ' + A.esc(A.ago(i.created_at)) + '</small></div>' +
+            (x ? '<button class="b sm ghost" type="button" data-deal="' + A.esc(i.driver_id) + '">Open</button>'
+               : d ? '<button class="b sm" type="button" data-peek="' + A.esc(i.driver_id) + '" data-offer="' + A.esc(o.id) + '">View</button>' : '') + '</li>';
+        }).join('') + '</ul>' : '') +
+        '<div class="btn-row">' + (o.is_open ? '<button class="b sm" type="button" data-match="' + A.esc(o.id) + '">Find drivers for it</button>' : '') +
+          '<button class="b sm ghost" type="button" data-edit="' + A.esc(o.id) + '">Edit</button>' +
+          '<button class="b sm ghost" type="button" data-flip="' + A.esc(o.id) + '">' + (o.is_open ? 'Close offer' : 'Open again') + '</button></div></div>';
+    }).join('');
+  }
+
+  // A driver who pressed "I'm interested": their card, and one button.
+  function peek(id, offer) {
+    var d = people[id], p = prices[d.category] || {};
+    look(id);
+    A.sheet([d.first_name, d.last_name].filter(Boolean).join(' ') || 'Class A driver',
+      '<div class="dcard">' + A.driverCard(d, labels, (scores[offer] || {})[id]) + '</div>' +
+      (d.in_contact ? '<div class="note">In contact with another carrier for now.</div>'
+        : '<div class="btn-row"><button class="b full" type="button" data-ask="' + A.esc(id) + '" data-offer="' + A.esc(offer) + '">Request CDL · free</button></div>' +
+          '<p class="hint">You need ' + A.esc(p.credits || '?') + ' credits on account, spent only if you decide to call.</p>'));
+    A.sheetOn(id);
+  }
+
+  function opts(list, val, text) {
+    return list.map(function (v) { return '<option value="' + A.esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + A.esc(text ? text(v) : v) + '</option>'; }).join('');
+  }
+
+  function edit(id) {
+    var o = offerOf(id) || { category: 'company_driver', equipment: (about && about.equipment[0]) || 'Dry Van', route: (about && about.routes[0]) || 'OTR',
+      min_exp_months: 12, states: [], truck: about && about.truck, truck_year: about && about.truck_year, pay: about && about.pay, home_time: about && about.home_time };
+    function box(k, label, more) { return '<label class="field"><span>' + label + '</span><input id="e-' + k + '" value="' + A.esc(o[k] || '') + '" ' + more + '></label>'; }
+    A.sheet(id ? 'Edit offer' : 'New offer',
+      '<form id="f-offer-edit">' + box('title', 'Title', 'maxlength="80" placeholder="Reefer OTR, home every weekend"') +
+        '<label class="field"><span>Kind of driver</span><select id="e-category">' + opts(Object.keys(labels).filter(function (c) { return c !== 'sap'; }), o.category, function (c) { return labels[c]; }) + '</select></label>' +
+        '<div class="row c2"><label class="field"><span>Equipment</span><select id="e-equipment">' + opts(EQUIPMENT, o.equipment) + '</select></label>' +
+          '<label class="field"><span>Route</span><select id="e-route">' + opts(ROUTES, o.route) + '</select></label></div>' +
+        '<div class="row c2"><label class="field"><span>Experience needed</span><select id="e-exp">' + opts([0, 6, 12, 24, 36, 60], o.min_exp_months, A.years) + '</select></label>' +
+          '<label class="field"><span>States you hire in</span><input id="e-states" value="' + A.esc((o.states || []).join(', ')) + '" placeholder="Empty for all"></label></div>' +
+        '<div class="row c2">' + box('pay', 'Pay', 'maxlength="60" placeholder="$0.68 a mile"') + box('home_time', 'Home time', 'maxlength="80" placeholder="Every weekend"') + '</div>' +
+        '<div class="row c2">' + box('truck', 'Truck', 'maxlength="60" placeholder="Volvo VNL 860"') + box('truck_year', 'Truck year', 'inputmode="numeric" maxlength="4" placeholder="2024"') + '</div>' +
+        '<label class="check"><input type="checkbox" id="e-sap"' + (o.accepts_sap ? ' checked' : '') + '><span>We take SAP drivers<i class="hint">Without this, SAP drivers see that the job is not for them.</i></span></label>' +
+        '<label class="check"><input type="checkbox" id="e-hazmat"' + (o.hazmat ? ' checked' : '') + '><span>Hazmat endorsement needed</span></label>' +
+        '<label class="field"><span>Anything else</span><textarea id="e-details" rows="4" maxlength="1500" placeholder="Freight, lanes, orientation, bonus.">' + A.esc(o.details || '') + '</textarea></label>' +
+        '<div id="e-msg" role="status"></div><div class="btn-row"><button class="b" id="e-save" type="submit">' + (id ? 'Save' : 'Post offer') + '</button></div></form>');
+    A.sheetOn('');
+    A.one('#f-offer-edit').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var v = function (k) { return A.one('#e-' + k).value.trim() || null; }, states = A.stateList(v('states')), year = Number(v('truck_year')) || null;
+      if (!v('title') || v('title').length < 3) { A.say('#e-msg', 'Give the offer a title.', 'warn'); return; }
+      if (!states) { A.say('#e-msg', 'Write states as two letters, like OH, PA.', 'warn'); return; }
+      if (year && (year < 1990 || year > 2040)) { A.say('#e-msg', 'Check the truck year.', 'warn'); return; }
+      var row = { carrier_id: carrier.id, title: v('title'), category: v('category'), equipment: v('equipment'), route: v('route'), min_exp_months: Number(v('exp')) || 0,
+        states: states, pay: v('pay'), home_time: v('home_time'), truck: v('truck'), truck_year: year, details: v('details'),
+        accepts_sap: A.one('#e-sap').checked, hazmat: A.one('#e-hazmat').checked };
+      var btn = A.one('#e-save');
+      A.busy(btn, true);
+      (id ? sb.from('carrier_offers').update(row).eq('id', id) : sb.from('carrier_offers').insert(row)).then(function (r) {
+        if (r.error) throw r.error;
+        A.shut();
+        A.toast(id ? 'Offer saved.' : 'Offer posted. Drivers can see it now.');
+        return loadOffers();
+      }).catch(function (err) { A.busy(btn, false); A.say('#e-msg', A.clean(err), 'bad'); });
+    });
+  }
+
+  A.one('#o-new').addEventListener('click', function () { edit(''); });
+  A.one('#offer-list').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-edit],[data-flip],[data-match]');
+    if (!b) return;
+    if (b.dataset.edit != null) return edit(b.dataset.edit);
+    if (b.dataset.match) { A.one('#f-offer').value = b.dataset.match; A.go('find'); return search(); }
+    A.busy(b, true);
+    sb.from('carrier_offers').update({ is_open: !offerOf(b.dataset.flip).is_open }).eq('id', b.dataset.flip).then(function (r) {
+      if (r.error) throw r.error;
+      return loadOffers();
+    }).catch(function (err) { A.busy(b, false); A.toast(A.clean(err), true); });
+  });
+
+  /* ════════════════════ company profile ════════════════════ */
+
+  function chips(host, list, text) {
+    var on = A.all(host + ' input:checked').map(function (i) { return i.value; });
+    A.one(host).innerHTML = list.map(function (v) {
+      return '<label class="chip"><input type="checkbox" value="' + A.esc(v) + '"' + (on.indexOf(v) !== -1 ? ' checked' : '') + '><span>' + A.esc(text ? text[v] : v) + '</span></label>';
+    }).join('');
+  }
+  function picked(host) { return A.all(host + ' input:checked').map(function (i) { return i.value; }); }
+
+  function company() {
+    var v = function (k) { return A.one('#c-' + k).value.trim() || null; };
+    return { about: v('about'), categories: picked('#c-categories'), equipment: picked('#c-equipment'), routes: picked('#c-routes'),
+      hiring_states: A.stateList(v('states')), truck: v('truck'), truck_year: Number(v('year')) || null, fleet_size: Number(v('fleet')) || null,
+      pay: v('pay'), home_time: v('home'), benefits: picked('#c-benefits') };
+  }
+  function previewCompany() {
+    if (carrier) A.one('#company-preview').innerHTML = A.companyCard(Object.assign({}, carrier, company(), { verified: verified() }), labels);
+  }
+  function drawCompany() {
+    var c = about;
+    if (c) {
+      [['about', c.about], ['truck', c.truck], ['year', c.truck_year], ['pay', c.pay], ['home', c.home_time], ['fleet', c.fleet_size], ['states', (c.hiring_states || []).join(', ')]]
+        .forEach(function (f) { A.one('#c-' + f[0]).value = f[1] == null ? '' : f[1]; });
+      [['categories', c.categories], ['equipment', c.equipment], ['routes', c.routes], ['benefits', c.benefits]].forEach(function (f) {
+        A.all('#c-' + f[0] + ' input').forEach(function (i) { i.checked = (f[1] || []).indexOf(i.value) !== -1; });
+      });
+    }
+    previewCompany();
+  }
+  function loadCompany() {
+    return sb.from('carrier_profiles').select('*').limit(1).then(function (r) { about = (r.data || [])[0] || null; drawCompany(); start(); });
+  }
+  A.one('#f-company').addEventListener('input', previewCompany);
+  A.one('#f-company').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var btn = A.one('#c-save'), row = company();
+    if (!row.hiring_states) { A.say('#company-msg', 'Write states as two letters, like OH, PA.', 'warn'); return; }
+    if (row.truck_year && (row.truck_year < 1990 || row.truck_year > 2040)) { A.say('#company-msg', 'Check the truck year.', 'warn'); return; }
+    A.busy(btn, true, 'Saving');
+    (about ? sb.from('carrier_profiles').update(row).eq('carrier_id', carrier.id) : sb.from('carrier_profiles').insert(Object.assign({ carrier_id: carrier.id }, row))).then(function (r) {
+      if (r.error) throw r.error;
+      A.busy(btn, false);
+      A.say('#company-msg', 'Saved. Drivers you ask, and drivers who read your offers, see this.', 'ok');
+      return loadCompany();
+    }).catch(function (err) { A.busy(btn, false); A.say('#company-msg', A.clean(err), 'bad'); });
+  });
 
   /* ════════════════════ credits ════════════════════ */
 
   function credits() {
-    A.one('#bal-n').textContent = carrier ? carrier.credits : 0;
+    A.count(A.one('#bal-n'), carrier ? carrier.credits : 0);
 
     return Promise.all([
       sb.from('credit_packs').select('*').eq('is_active', true).order('sort'),
@@ -791,7 +1090,10 @@
   // Everything behind the tabs. Also needed right after registering, or a new
   // carrier sees an empty portal until they reload the page.
   function fill() {
-    return Promise.all([supply().then(search), requests(), contacts()]);
+    return Promise.all([
+      Promise.all([supply(), board()]).then(loadOffers).then(search).then(start),
+      loadCompany(), saved()
+    ]);
   }
 
   function reload() {
@@ -803,8 +1105,10 @@
 
       A.one('#onboard').hidden = true;
       A.one('#portal').hidden = false;
+      A.slide();
       A.bar(carrier.legal_name + (verified() ? '' : ' · unverified'));
       banner();
+      start();
       return credits();
     });
   }
@@ -812,24 +1116,49 @@
   A.guard('carrier').then(function (ok) {
     if (!ok) return;
     A.bar('Carrier');
+    A.nav([['start', 'Start', 'start', 1], ['find', 'Find drivers', 'find', 2], ['hiring', 'Hiring', 'hiring', 4], ['chat', 'Chat', 'chat', 5]],
+          [['offers', 'Offers', 'offers', 3], ['company', 'Company profile', 'company', 6], ['credits', 'Credits', 'credits', 7], ['settings', 'Settings', 'settings', 8]]);
+    A.all('.tile').forEach(function (b) { b.querySelector('.i-w').outerHTML = A.art.icon(b.dataset.go); });
 
     A.one('#f-equipment').innerHTML = '<option value="">Any</option>' +
       EQUIPMENT.map(function (v) { return '<option>' + A.esc(v) + '</option>'; }).join('');
     A.one('#f-route').innerHTML = '<option value="">Any</option>' +
       ROUTES.map(function (v) { return '<option>' + A.esc(v) + '</option>'; }).join('');
+    chips('#c-equipment', EQUIPMENT); chips('#c-routes', ROUTES); chips('#c-benefits', BENEFITS);
 
+    // On a phone the filters would push the drivers off the screen.
+    A.one('#filters').open = innerWidth >= 900;
     A.one('#f-search').addEventListener('click', search);
+    A.one('#f-save').addEventListener('click', saveSearch);
+    A.one('#f-offer').addEventListener('change', search);
     A.one('#f-clear').addEventListener('click', function () {
-      ['#f-category', '#f-state', '#f-exp', '#f-equipment', '#f-route'].forEach(function (s) {
+      ['#f-category', '#f-state', '#f-exp', '#f-equipment', '#f-route', '#f-ready', '#f-offer'].forEach(function (s) {
         A.one(s).value = '';
       });
       A.one('#f-sap').checked = false;
       A.one('#f-free').checked = true;
       search();
     });
+    function pick(g) { var f = A.one('#f-state'); f.value = f.value.toUpperCase() === g.dataset.st ? '' : g.dataset.st; search(); }
+    A.one('#map').addEventListener('click', function (e) { var g = e.target.closest('.has'); if (g) pick(g); });
+    A.one('#map').addEventListener('keydown', function (e) {
+      var g = e.target.closest('.has');
+      if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(g); }
+    });
+    A.one('#supply').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cat]'), f = A.one('#f-category');
+      if (b) { f.value = f.value === b.dataset.cat ? '' : b.dataset.cat; search(); }
+    });
+    document.addEventListener('usr:looked', function (e) { look(e.detail); });
+    // Confirming the company belongs on the first page, and where it is needed.
+    document.addEventListener('usr:tab', function (e) {
+      var slot = A.one('#panel-' + e.detail + ' .slot');
+      if (slot) slot.appendChild(A.one('#verify-banner'));
+    });
 
     A.settings('carrier');
-    A.tabs();
+    A.chat.init('carrier', function (l) { chats = l; start(); });
+    A.tabs({ requests: 'hiring', contacts: 'hiring' });
 
     return reload().then(function () {
       if (!carrier) return null;

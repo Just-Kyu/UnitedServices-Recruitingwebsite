@@ -75,7 +75,7 @@
       var s = Math.floor((new Date(ts).getTime() - Date.now()) / 1000);
       if (s <= 0) return 'expired';
       var h = Math.floor(s / 3600);
-      if (h >= 24) { var d = Math.floor(h / 24); return d + (d === 1 ? ' day' : ' days') + ' left'; }
+      if (h >= 48) { var d = Math.floor(h / 24); return d + (d === 1 ? ' day' : ' days') + ' left'; }
       if (h >= 1) return h + (h === 1 ? ' hour' : ' hours') + ' left';
       return Math.max(1, Math.floor(s / 60)) + ' min left';
     },
@@ -93,41 +93,6 @@
       if (m == null) return '—';
       if (!m) return 'No experience';
       return [m >= 12 ? Math.floor(m / 12) + ' yr' : '', m % 12 ? m % 12 + ' mo' : ''].filter(Boolean).join(' ');
-    },
-
-    // One driver as a carrier sees them. The driver's own preview uses the
-    // same function, so it cannot promise something different.
-    driverCard: function (d, labels) {
-      var name  = [d.first_name, d.last_name].filter(Boolean).join(' ');
-      var where = [d.city, d.state].filter(Boolean).join(', ');
-      var cats  = (d.categories && d.categories.length ? d.categories : d.category ? [d.category] : [])
-        .map(function (c) { return labels[c] || A.title(c); });
-      var start = !d.available_from ? '' :
-        new Date(d.available_from + 'T00:00:00') <= new Date() ? 'Now' : A.date(d.available_from);
-
-      function fact(label, v) {
-        return v ? '<div><dt>' + label + '</dt><dd>' + A.esc(v) + '</dd></div>' : '';
-      }
-      function group(label, list, c) {
-        return list && list.length ? '<div><dt>' + label + '</dt><dd>' + list.map(function (t) {
-          return '<span class="tag ' + c + '">' + A.esc(t) + '</span>';
-        }).join('') + '</dd></div>' : '';
-      }
-      return '<div class="dc-head">' +
-          '<span class="avatar" aria-hidden="true">' + (name
-            ? A.esc((d.first_name || '').charAt(0) + (d.last_name || '').charAt(0))
-            : '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.8"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg>') + '</span>' +
-          '<div><h3>' + A.esc(name || 'Class A driver') + '</h3>' +
-          '<p>' + A.esc(where || 'Location not given') + ' · CDL-A</p></div>' +
-        '</div>' +
-        '<dl class="facts">' +
-          fact('Experience', A.exp(d)) + fact('Pay wanted', d.desired_pay) +
-          fact('Can start', start) + fact('Last active', d.last_active_at && A.ago(d.last_active_at)) +
-        '</dl>' +
-        '<dl class="groups">' +
-          group('Category', cats, 'cat') + group('Equipment', d.equipment, 'eq') +
-          group('Routes', d.routes, 'rt') + group('Endorsement', d.endorsements, 'rt') +
-        '</dl>';
     },
 
     title: function (s) {
@@ -159,7 +124,10 @@
     /* ── session ──────────────────────────────────────────────── */
 
     signOut: function () {
-      return sb.auth.signOut().then(function () { location.href = 'login.html'; });
+      // The next person on this phone should not get this one's notifications.
+      return (A.unpush ? A.unpush().catch(function () {}) : Promise.resolve()).then(function () {
+        return sb.auth.signOut();
+      }).then(function () { location.href = 'login.html'; });
     },
 
     // Resolves with {user, profile}. Redirects to login when signed out, and
@@ -208,9 +176,10 @@
     },
 
     // Tab strip to panel switching, with the hash kept in sync so a reload or
-    // a shared link lands on the same tab.
-    tabs: function () {
-      var tabs = A.all('.tab');
+    // a shared link lands on the same tab. `also` maps old names to new ones:
+    // links in emails already sent keep working.
+    tabs: function (also) {
+      var tabs = A.all('.tab[data-panel]');
       function show(id, push) {
         tabs.forEach(function (t) {
           t.setAttribute('aria-selected', t.dataset.panel === id ? 'true' : 'false');
@@ -218,7 +187,7 @@
           if (t.dataset.panel === id) t.parentNode.scrollLeft = t.offsetLeft - (t.parentNode.clientWidth - t.offsetWidth) / 2;
         });
         A.all('.panel').forEach(function (p) { p.classList.toggle('is-on', p.id === 'panel-' + id); });
-        if (push) history.replaceState(null, '', '#' + id);
+        if (push) { history.replaceState(null, '', '#' + id); window.scrollTo(0, 0); }
         document.dispatchEvent(new CustomEvent('usr:tab', { detail: id }));
       }
       tabs.forEach(function (t) {
@@ -226,8 +195,10 @@
       });
       function asked() {
         var want = location.hash.replace('#', '');
+        want = (also && also[want]) || want;
         return tabs.some(function (t) { return t.dataset.panel === want; }) ? want : null;
       }
+      A.go = function (id) { show(id, true); };
       show(asked() || (tabs[0] && tabs[0].dataset.panel), false);
       window.addEventListener('hashchange', function () { if (asked()) show(asked(), false); });
       return show;

@@ -16,6 +16,8 @@ do $$ declare extra text; begin
        'authenticated DELETE driver_leads', 'authenticated DELETE company_leads',
        'authenticated INSERT profiles',
        'authenticated INSERT driver_profiles', 'authenticated UPDATE driver_profiles',
+       'authenticated INSERT carrier_profiles', 'authenticated UPDATE carrier_profiles',
+       'authenticated INSERT carrier_offers', 'authenticated UPDATE carrier_offers',
        'authenticated INSERT offers', 'authenticated UPDATE offers', 'authenticated DELETE offers',
        'authenticated INSERT drivers', 'authenticated UPDATE drivers', 'authenticated DELETE drivers']);
   if extra is not null then raise exception 'SECURITY FAIL: %', extra; end if;

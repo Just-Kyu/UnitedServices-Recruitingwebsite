@@ -256,6 +256,10 @@ alter table public.driver_profiles add column if not exists exp_months int
 -- Which version of /terms the driver ticked, and when, by our clock.
 alter table public.driver_profiles add column if not exists terms_version     text;
 alter table public.driver_profiles add column if not exists terms_accepted_at timestamptz;
+-- now | soon (on available_from) | looking. Null: saved before we asked.
+alter table public.driver_profiles add column if not exists availability text
+  check (availability in ('now', 'soon', 'looking'));
+alter table public.driver_profiles add column if not exists published_at timestamptz;
 
 create or replace function public.driver_profile_rules() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -283,6 +287,17 @@ begin
          (array_agg(p.category order by p.credits desc, p.sort desc))[1]
     into new.categories, new.category
     from public.price_table p where p.category = any(new.categories);
+
+  if new.availability in ('now', 'looking') then new.available_from := null;
+  elsif new.availability = 'soon' then new.available_from := coalesce(new.available_from, current_date + 14); end if;
+
+  -- When they last joined the board, for "new since you looked". Going off and
+  -- on again within a week is not joining.
+  if new.is_published and not new.is_paused
+     and not (coalesce(old.is_published, false) and not coalesce(old.is_paused, false))
+     and coalesce(new.published_at < now() - interval '7 days', true) then
+    new.published_at := now();
+  end if;
 
   new.terms_accepted_at := case
     when new.terms_version is null then null
@@ -342,6 +357,7 @@ create table if not exists public.cdl_requests (
   consent_ip   text,
   revoked_at   timestamptz
 );
+alter table public.cdl_requests add column if not exists offer_id uuid;   -- which job it is about, if one
 create unique index if not exists cdl_requests_live_idx
   on public.cdl_requests (carrier_id, driver_id)
   where status in ('pending', 'approved');
@@ -372,6 +388,9 @@ create table if not exists public.contact_unlocks (
   driver_disputed_at   timestamptz,                -- driver says "they never called"
   status               unlock_status not null default 'active'
 );
+alter table public.contact_unlocks add column if not exists outcome text check (outcome in ('hired', 'passed'));
+alter table public.contact_unlocks add column if not exists hired_at timestamptz;
+alter table public.contact_unlocks add column if not exists chat_closed_at timestamptz;
 create index if not exists contact_unlocks_driver_idx on public.contact_unlocks (driver_id, status);
 create index if not exists contact_unlocks_carrier_idx on public.contact_unlocks (carrier_id, unlocked_at desc);
 create index if not exists contact_unlocks_sweep_idx on public.contact_unlocks (status, prompt_due_at);
@@ -520,7 +539,10 @@ select
   d.categories,
   d.exp_months,
   case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then d.first_name end as first_name,
-  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then upper(left(nullif(btrim(d.last_name), ''), 1)) || '.' end as last_name
+  case when n.shown and d.terms_version collate "C" >= '2026-12-28.2' then upper(left(nullif(btrim(d.last_name), ''), 1)) || '.' end as last_name,
+  d.availability,
+  case d.availability when 'now' then current_date when 'looking' then null else d.available_from end as ready_on,
+  d.published_at
 from public.driver_profiles d
 cross join (select exists (select 1 from public.carriers c
                             where c.id = public.my_carrier_id() and c.status = 'verified') as shown) n
@@ -544,7 +566,8 @@ $$;
 
 -- Carrier asks. Guarded: verified, unblocked, holds enough credits to actually
 -- act on the answer, driver not already saturated with live grants.
-create or replace function public.request_cdl(p_driver uuid)
+drop function if exists public.request_cdl(uuid);
+create or replace function public.request_cdl(p_driver uuid, p_offer uuid default null)
 returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
@@ -595,8 +618,11 @@ begin
      and coalesce(r.expires_at, now() + interval '1 day') > now();
   if v_live >= 3 then raise exception 'driver has reached the limit of live CDL grants'; end if;
 
-  insert into public.cdl_requests (carrier_id, driver_id)
-  values (v_carrier, p_driver)
+  if p_offer is not null and not exists (select 1 from public.carrier_offers o
+       where o.id = p_offer and o.carrier_id = v_carrier) then raise exception 'offer not found'; end if;
+
+  insert into public.cdl_requests (carrier_id, driver_id, offer_id)
+  values (v_carrier, p_driver, p_offer)
   returning id into v_id;
 
   perform public.audit('cdl_request', 'driver', p_driver,
@@ -621,7 +647,9 @@ select
   c.city            as carrier_city,
   c.state           as carrier_state,
   (c.status = 'verified') as carrier_verified,
-  public.consent_sentence(c.legal_name) as consent_text
+  public.consent_sentence(c.legal_name) as consent_text,
+  r.carrier_id,
+  r.offer_id
 from public.cdl_requests r
 join public.carriers c on c.id = r.carrier_id
 join public.driver_profiles d on d.id = r.driver_id
@@ -1059,7 +1087,7 @@ revoke execute on all functions in schema public from public, anon, authenticate
 grant execute on function
   public.lookup_usdot(bigint),
   public.consent_sentence(text),
-  public.request_cdl(uuid),
+  public.request_cdl(uuid, uuid),
   public.respond_cdl_request(uuid, boolean, text),
   public.revoke_cdl_consent(uuid),
   public.set_my_cdl(text, date, date, date, text),

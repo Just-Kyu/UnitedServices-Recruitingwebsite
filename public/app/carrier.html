@@ -3,17 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Carrier portal — United Services</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
-<script src="js/theme.js?v=6"></script>
+<script src="js/theme.js?v=7"></script>
 <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg?v=15">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=15">
-<link rel="stylesheet" href="app.css?v=27">
+<link rel="stylesheet" href="app.css?v=28">
 </head>
 <body class="app" data-band="ink">
 
@@ -49,33 +51,58 @@
 </main>
 
 <!-- ───────────────── portal ───────────────── -->
-<div id="portal" hidden>
-  <nav class="tabs" role="tablist" aria-label="Carrier portal">
-    <button class="tab" role="tab" data-panel="find"     aria-selected="true">Find drivers</button>
-    <button class="tab" role="tab" data-panel="requests" aria-selected="false">My requests</button>
-    <button class="tab" role="tab" data-panel="contacts" aria-selected="false">Contacts</button>
-    <button class="tab" role="tab" data-panel="credits"  aria-selected="false">Credits</button>
-    <button class="tab" role="tab" data-panel="settings" aria-selected="false">Settings</button>
-  </nav>
+<div class="shell" id="portal" hidden>
+  <nav class="tabs rail" id="nav" role="tablist" aria-label="Company portal"></nav>
 
   <main class="wrap">
-    <div id="verify-banner"></div>
+
+    <!-- START -->
+    <section class="panel" id="panel-start" role="tabpanel">
+      <div class="hero">
+        <div>
+          <h1 id="st-hello"></h1>
+          <p id="st-sub"></p>
+        </div>
+        <div id="st-door"></div>
+        <div style="grid-column:1/-1">
+          <div class="meter-l"><span id="st-setup"></span><span id="st-left"></span></div>
+          <div id="st-road"></div>
+        </div>
+      </div>
+      <div class="slot"><div id="verify-banner"></div></div>
+      <div id="st-next"></div>
+      <div class="tiles">
+        <button class="tile" type="button" data-go="find"><b id="n-drivers">0</b><span>drivers on the board</span><span class="i-w"></span></button>
+        <button class="tile" type="button" data-go="hiring"><b id="n-answer">0</b><span>waiting for you</span><span class="i-w"></span></button>
+        <button class="tile" type="button" data-go="offers"><b id="n-interest">0</b><span>interested in your offers</span><span class="i-w"></span></button>
+        <button class="tile" type="button" data-go="chat"><b id="n-chat">0</b><span>unread messages</span><span class="i-w"></span></button>
+      </div>
+      <div class="card">
+        <h2>What's new</h2>
+        <div id="st-news"></div>
+      </div>
+    </section>
 
     <!-- FIND -->
     <section class="panel" id="panel-find" role="tabpanel">
-      <div class="card">
-        <div class="card-h">
-          <div>
-            <h2>Who you're looking for</h2>
-            <p class="lede">Live counts. These are drivers active in the last 60 days and
-               not already in contact with another carrier.</p>
-          </div>
+      <h1>Find drivers</h1>
+      <p class="lede">Drivers active in the last 60 days. Browsing and asking are free.</p>
+      <div class="split">
+        <div class="card">
+          <h2>Where they are</h2>
+          <p class="lede" id="map-say">Tap a state to see its drivers.</p>
+          <div id="map" style="margin-top:10px"></div>
         </div>
-        <div class="packs" id="supply"></div>
+        <div class="card">
+          <h2>Who's available</h2>
+          <p class="lede">Not in contact with another company. Tap to filter.</p>
+          <div class="packs" id="supply"></div>
+        </div>
       </div>
 
-      <div class="card">
-        <div class="row c3">
+      <details class="card filters" id="filters">
+        <summary>Filters</summary>
+        <div class="fgrid">
           <label class="field"><span>Category</span>
             <select id="f-category"><option value="">Any</option></select>
           </label>
@@ -91,66 +118,122 @@
               <option value="5">5+ years</option>
             </select>
           </label>
-        </div>
-        <div class="row c2">
           <label class="field"><span>Equipment</span>
             <select id="f-equipment"><option value="">Any</option></select>
           </label>
           <label class="field"><span>Route</span>
             <select id="f-route"><option value="">Any</option></select>
           </label>
+          <label class="field"><span>Can start</span>
+            <select id="f-ready">
+              <option value="">Any time</option>
+              <option value="0">Ready now</option>
+              <option value="14">Within 2 weeks</option>
+            </select>
+          </label>
+          <label class="field" id="f-offer-box" hidden><span>Score against your offer</span>
+            <select id="f-offer"></select>
+          </label>
         </div>
+        <div class="end">
         <label class="check">
           <input type="checkbox" id="f-sap">
           <span>SAP drivers only</span>
         </label>
         <label class="check">
           <input type="checkbox" id="f-free" checked>
-          <span>Hide drivers already in contact with another carrier</span>
+          <span>Hide drivers in contact with another carrier</span>
         </label>
         <div class="btn-row">
           <button class="b" id="f-search" type="button">Search</button>
+          <button class="b ghost" id="f-save" type="button">Save and alert me</button>
           <button class="b ghost" id="f-clear" type="button">Clear</button>
         </div>
-      </div>
+        </div>
+        <div class="saved" id="saved"></div>
+      </details>
 
-      <div id="results" style="margin-top:14px"></div>
+      <div id="results" style="margin-top:20px"></div>
     </section>
 
-    <!-- REQUESTS -->
-    <section class="panel" id="panel-requests" role="tabpanel">
-      <div class="card-h" style="margin-bottom:14px">
+    <!-- OFFERS -->
+    <section class="panel" id="panel-offers" role="tabpanel">
+      <div class="card-h">
         <div>
-          <h2>CDL requests</h2>
-          <p class="lede">Free. Once a driver approves, you get what you need to run their
-             MVR and PSP yourself — and you pay only if you then want to call them.</p>
+          <h1>Your offers</h1>
+          <p class="lede">Drivers see these with a score of how well they fit, and tell you when they are interested. Free.</p>
         </div>
+        <div class="spacer"></div>
+        <button class="b" id="o-new" type="button">New offer</button>
       </div>
-      <div id="req-list"></div>
+      <div class="stack" id="offer-list" style="margin-top:16px"></div>
     </section>
 
-    <!-- CONTACTS -->
-    <section class="panel" id="panel-contacts" role="tabpanel">
-      <div class="card-h" style="margin-bottom:14px">
-        <div>
-          <h2>Drivers you've unlocked</h2>
-          <p class="lede">Yours to keep. Call first — most drivers don't check this site daily.</p>
-        </div>
+    <!-- HIRING -->
+    <section class="panel" id="panel-hiring" role="tabpanel">
+      <h1>Hiring</h1>
+      <p class="lede">Every driver you asked for, from the first request to the first day.</p>
+      <div id="board"></div>
+    </section>
+
+    <!-- CHAT (js/chat.js) -->
+    <section class="panel" id="panel-chat" role="tabpanel">
+      <h1>Chat</h1>
+      <p class="lede">With the drivers you unlocked. Calling is still faster.</p>
+      <div id="chat-app" style="margin-top:16px"></div>
+    </section>
+
+    <!-- COMPANY -->
+    <section class="panel" id="panel-company" role="tabpanel">
+      <h1>Company profile</h1>
+      <p class="lede">What a driver reads before they say yes to you.</p>
+      <div class="with-side">
+        <form class="card" id="f-company">
+          <label class="field" style="margin-top:0"><span>About your company</span>
+            <textarea id="c-about" rows="5" maxlength="1200" placeholder="Who you are, what you haul, and what a normal week looks like."></textarea>
+          </label>
+          <span class="lbl" id="cc-l">Drivers you are looking for</span>
+          <div class="chips" id="c-categories" role="group" aria-labelledby="cc-l"></div>
+          <span class="lbl" id="ce-l">Equipment you run</span>
+          <div class="chips" id="c-equipment" role="group" aria-labelledby="ce-l"></div>
+          <span class="lbl" id="cr-l">Routes</span>
+          <div class="chips" id="c-routes" role="group" aria-labelledby="cr-l"></div>
+          <div class="row c2">
+            <label class="field"><span>Truck a driver gets</span><input id="c-truck" maxlength="60" placeholder="Freightliner Cascadia"></label>
+            <label class="field"><span>Truck year</span><input id="c-year" inputmode="numeric" maxlength="4" placeholder="2024"></label>
+          </div>
+          <div class="row c2">
+            <label class="field"><span>Usual pay</span><input id="c-pay" maxlength="60" placeholder="$0.65 to $0.72 a mile"></label>
+            <label class="field"><span>Home time</span><input id="c-home" maxlength="80" placeholder="Home every weekend"></label>
+          </div>
+          <div class="row c2">
+            <label class="field"><span>Trucks in your fleet</span><input id="c-fleet" inputmode="numeric" maxlength="6" placeholder="40"></label>
+            <label class="field"><span>States you hire in</span><input id="c-states" placeholder="OH, PA, IN, or leave empty for all"></label>
+          </div>
+          <span class="lbl" id="cb-l">Benefits</span>
+          <div class="chips" id="c-benefits" role="group" aria-labelledby="cb-l"></div>
+          <div id="company-msg" role="status"></div>
+          <div class="btn-row"><button class="b" id="c-save" type="submit">Save profile</button></div>
+          <p class="hint">Leave out phone numbers, emails and links: drivers answer you here. A job ad cannot choose by sex or age.</p>
+        </form>
+        <aside class="side" aria-labelledby="cp-h">
+          <div class="card">
+            <h2 id="cp-h">What drivers see</h2>
+            <div id="company-preview" style="margin-top:16px"></div>
+          </div>
+        </aside>
       </div>
-      <div id="contact-list"></div>
     </section>
 
     <!-- CREDITS -->
     <section class="panel" id="panel-credits" role="tabpanel">
-      <div class="card">
-        <div class="card-h">
-          <div>
-            <h2>Credit balance</h2>
-            <div class="bal" style="margin-top:8px">
-              <span class="n" id="bal-n">0</span>
-              <span class="u">credits · 1 credit = $1</span>
-            </div>
-          </div>
+      <h1>Credits</h1>
+      <div class="slot"></div>
+      <div class="card" style="margin-top:14px">
+        <h2>Balance</h2>
+        <div class="bal" style="margin-top:8px">
+          <span class="n" id="bal-n">0</span>
+          <span class="u">credits · 1 credit = $1</span>
         </div>
         <div id="packs" class="packs"></div>
         <div id="pack-msg"></div>
@@ -180,8 +263,12 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="../js/config.js?v=15"></script>
-<script src="js/app.js?v=21"></script>
-<script src="js/settings.js?v=1"></script>
-<script src="js/carrier.js?v=28"></script>
+<script src="js/app.js?v=22"></script>
+<script src="js/states.js?v=1"></script>
+<script src="js/art.js?v=1"></script>
+<script src="js/ui.js?v=1"></script>
+<script src="js/chat.js?v=1"></script>
+<script src="js/settings.js?v=2"></script>
+<script src="js/carrier.js?v=29"></script>
 </body>
 </html>

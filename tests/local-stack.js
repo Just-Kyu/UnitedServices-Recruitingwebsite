@@ -8,7 +8,7 @@
  *   sign-in         a small stand-in for Supabase Auth, including its habits:
  *                   no session until the email is confirmed, a silent "ok" for
  *                   an address that already exists, 60 seconds between emails
- *   Stripe, Resend, FMCSA   fakes that record what they were sent
+ *   Stripe, Resend, FMCSA, Google's push service   fakes that record what they were sent
  */
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { Client, Pool, types } = require('pg');
@@ -21,7 +21,7 @@ const SERVICE = 'sb_secret_test', SECRET = 'local-jwt-secret';
 const ANON = /SUPABASE_ANON_KEY: '([^']+)'/.exec(fs.readFileSync(ROOT + '/public/js/config.js', 'utf8'))[1];
 const WHSEC = 'whsec_test';
 
-const world = { emails: [], stripe: [], fmcsa: {}, fmcsaDown: false, users: new Map(), lastSend: new Map(), refused: [] };
+const world = { emails: [], pushes: [], pushGone: false, stripe: [], fmcsa: {}, fmcsaDown: false, users: new Map(), lastSend: new Map(), refused: [] };
 let db;
 
 /* ── database ── */
@@ -220,6 +220,11 @@ globalThis.fetch = async (u, o = {}) => {
     const m = JSON.parse(o.body); world.emails.push({ from: 'site', to: m.to[0], subject: m.subject, text: m.text });
     return ok({ id: 'e' });
   }
+  if (url.startsWith('https://fcm.googleapis.com/')) {
+    if (world.pushGone) return new Response('', { status: 410 });
+    world.pushes.push({ url, headers: o.headers, body: Buffer.from(o.body) });
+    return new Response('', { status: 201 });
+  }
   if (url.startsWith('https://api.stripe.com/')) {
     const f = Object.fromEntries(new URLSearchParams(o.body)); world.stripe.push(f);
     return ok({ url: `${BASE}/__stripe?n=${world.stripe.length - 1}` });
@@ -243,7 +248,7 @@ async function start() {
   await build();
   env.CRON_SECRET = world.cron;
   const fn = await import(path.join(ROOT, 'functions/api/[[path]].js'));
-  const TYPE = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+  const TYPE = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
   const server = http.createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const raw = Buffer.concat(chunks), url = new URL(req.url, BASE);

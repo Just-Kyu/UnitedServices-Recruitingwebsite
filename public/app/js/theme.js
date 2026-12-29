@@ -25,13 +25,20 @@
     }
   }
 
-  // The page fades from one to the other where the browser can do that.
+  // The new page opens out in a circle from the switch, where the browser can.
   function change() {
     pick = pick === 'light' ? 'dark' : 'light';
     try { localStorage.setItem(KEY, pick); } catch (e) {}
     if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return apply();
     var v = document.startViewTransition(apply), quiet = function () {};
-    v.ready.catch(quiet); v.finished.catch(quiet);   // a second click cuts the first short
+    v.ready.then(function () {
+      var b = document.getElementById('theme-btn').getBoundingClientRect();
+      var x = b.left + b.width / 2, y = b.top + b.height / 2;
+      var far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      root.animate({ clipPath: ['circle(0 at ' + x + 'px ' + y + 'px)', 'circle(' + far + 'px at ' + x + 'px ' + y + 'px)'] },
+        { duration: 700, easing: 'cubic-bezier(.65, 0, .25, 1)', pseudoElement: '::view-transition-new(root)' });
+    }).catch(quiet);
+    v.finished.catch(quiet);   // a second click cuts the first short
   }
 
   /* ── the drawing, 72 × 32 ─────────────────────────────────── */

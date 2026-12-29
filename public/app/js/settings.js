@@ -1,5 +1,5 @@
 /* United Services marketplace — the Settings tab, the same for drivers and
- * carriers: alerts on or off, the address they go to, and the password.
+ * carriers: alerts on or off, on the phone and by email, and the password.
  *
  * The page never decides what is allowed. Alert addresses are confirmed with a
  * code the server mints, and the password change is made by Supabase. */
@@ -8,9 +8,9 @@
   var A = window.USR, sb = A.sb, now = null, wait = null, loaded = false;
 
   var WHAT = {
-    driver: ['Email me when a carrier asks for my CDL details',
+    driver: ['Email me when a carrier asks for my CDL details or writes to me',
       'Only if you have been away and would miss it. When a carrier pays for your contact details, we always tell you.'],
-    carrier: ['Email me when a driver answers my CDL request',
+    carrier: ['Email me when a driver answers, writes, or fits a saved search',
       'We always ask whether you reached a driver you paid for, because your answer keeps other carriers away from them.']
   };
 
@@ -20,6 +20,16 @@
         '<label class="check box"><input type="checkbox" id="s-alerts">' +
           '<span>' + WHAT[role][0] + '<i class="hint">' + WHAT[role][1] + '</i></span></label>' +
         '<div id="s-alerts-msg" role="status"></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<h2>On this phone or computer</h2>' +
+        '<p class="lede" id="s-push-say"></p>' +
+        '<div class="btn-row" id="s-push-row">' +
+          '<button class="b" id="s-push" type="button" hidden>Turn on notifications</button>' +
+          '<button class="b ghost" id="s-install" type="button" hidden>Add to home screen</button>' +
+        '</div>' +
+        '<div id="s-push-msg" role="status"></div>' +
       '</div>' +
 
       '<div class="card">' +
@@ -178,10 +188,80 @@
       .then(function () { A.busy(btn, false); });
   }
 
+  /* ── notifications on this device ─────────────────────────── */
+
+  var canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  var install = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); install = e;
+    if (A.one('#s-install')) A.one('#s-install').hidden = false;
+  });
+
+  function mine() {
+    if (!canPush) return Promise.resolve(null);
+    return navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; });
+  }
+  A.unpush = function () {
+    return mine().then(function (s) {
+      return s && A.rpc('drop_push', { p_endpoint: s.endpoint }).then(function () { return s.unsubscribe(); });
+    });
+  };
+
+  function device() {
+    var say = A.one('#s-push-say'), btn = A.one('#s-push');
+    var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    A.one('#s-install').hidden = !install;
+    if (!canPush) {
+      say.textContent = ios && !app
+        ? 'On an iPhone, add this page to your home screen first: tap Share, then “Add to Home Screen”. Open it from there and turn notifications on here.'
+        : 'This browser cannot show notifications. Try Chrome, Edge, Firefox or Safari.';
+      return Promise.resolve();
+    }
+    return mine().then(function (s) {
+      var on = s && Notification.permission === 'granted';
+      say.textContent = on ? 'Notifications are on for this device.'
+        : Notification.permission === 'denied' ? 'Notifications are blocked for this site. Allow them in your browser settings, then come back.'
+        : 'Get told right away, even when this page is closed. No app store needed.';
+      btn.hidden = !on && Notification.permission === 'denied';
+      btn.textContent = on ? 'Turn off on this device' : 'Turn on notifications';
+      btn.classList.toggle('ghost', !!on);
+    });
+  }
+
+  function toggle() {
+    var btn = this;
+    A.say('#s-push-msg', '');
+    A.busy(btn, true);
+    mine().then(function (s) {
+      if (s && Notification.permission === 'granted') return A.unpush();
+      return Notification.requestPermission().then(function (p) {
+        if (p !== 'granted') throw new Error('Your browser did not allow it.');
+        return Promise.all([navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }),
+          fetch('/api/push').then(function (r) { return r.json(); })]);
+      }).then(function (r) {
+        if (!r[1].key) throw new Error(r[1].error || 'Notifications are not ready yet. Try again later.');
+        var raw = atob(r[1].key.replace(/-/g, '+').replace(/_/g, '/')), key = Uint8Array.from(raw, function (c) { return c.charCodeAt(0); });
+        return r[0].pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }).then(function (sub) {
+        var j = sub.toJSON();
+        return A.rpc('save_push', { p_endpoint: sub.endpoint, p_key: j.keys.p256dh, p_auth: j.keys.auth })
+          .catch(function (e) { return sub.unsubscribe().then(function () { throw e; }); });
+      });
+    }).catch(function (e) { A.say('#s-push-msg', A.clean(e), 'bad'); })
+      .then(function () { A.busy(btn, false); return device(); });
+  }
+
   // Called by both portals before A.tabs(), so #settings opens on it directly.
   A.settings = function (role) {
     A.one('#panel-settings').innerHTML = html(role);
     A.one('#s-alerts').addEventListener('change', alerts);
+    A.one('#s-push').addEventListener('click', toggle);
+    A.one('#s-install').addEventListener('click', function () {
+      if (!install) return;
+      install.prompt();
+      install.userChoice.then(function () { install = null; device(); });
+    });
     A.one('#s-change').addEventListener('click', function () {
       A.say('#s-mail-msg', ''); A.one('#s-mail').value = ''; mail('ask'); A.one('#s-mail').focus();
     });
@@ -193,6 +273,7 @@
     A.one('#f-pass').addEventListener('submit', password);
 
     document.addEventListener('usr:tab', function (e) {
+      if (e.detail === 'settings') device();
       if (e.detail !== 'settings' || loaded) return;
       loaded = true;
       load().catch(function (err) { loaded = false; A.say('#s-alerts-msg', A.clean(err), 'bad'); });

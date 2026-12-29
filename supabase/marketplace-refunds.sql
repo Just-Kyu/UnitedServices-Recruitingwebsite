@@ -115,6 +115,10 @@ begin
       'Support reviewed this claim and did not approve it.'::text,
       v_u.credits_spent, v_opens, v_closes; return;
   end if;
+  if v_u.hired_at is not null then
+    return query select false, false, 'You marked this driver as hired.'::text,
+                        v_u.credits_spent, v_opens, v_closes; return;
+  end if;
   if now() < v_opens then
     return query select false, false,
       'You can claim this back from ' || to_char(v_opens, 'Mon DD') ||
