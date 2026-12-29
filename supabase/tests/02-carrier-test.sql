@@ -127,3 +127,23 @@ do $$ begin
     then raise exception 'FAIL: overwrote a complete company' using errcode = 'triggered_action_exception'; end if;
   raise notice 'PASS: a complete company is left alone';
 end $$;
+
+\echo '=== 14. the whole FMCSA address: carriers only, and sign in first ==='
+set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000003';
+do $$ begin
+  if usdot_email(3747575) is distinct from 'jerrywilliams@example.com' or usdot_email(99) is not null
+    then raise exception 'FAIL: wrong address' using errcode = 'triggered_action_exception'; end if;
+  raise notice 'PASS: a carrier sees where the code would go';
+end $$;
+set test.uid = 'bb000000-0000-0000-0000-000000000001';
+do $$ begin
+  if usdot_email(3747575) is not null then raise exception 'SECURITY FAIL: a driver read it' using errcode = 'triggered_action_exception'; end if;
+  raise notice 'PASS: a driver does not';
+end $$;
+reset role; set role anon;
+do $$ begin
+  perform usdot_email(3747575);
+  raise exception 'SECURITY FAIL: read without signing in' using errcode = 'triggered_action_exception';
+exception when triggered_action_exception then raise;
+          when insufficient_privilege then raise notice 'PASS: denied without signing in'; end $$;
+reset role;

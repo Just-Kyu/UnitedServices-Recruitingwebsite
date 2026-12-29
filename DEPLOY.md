@@ -236,7 +236,7 @@ It works without one. Set it if carriers report "We could not reach FMCSA just
 now".
 
 **Check:** as a test carrier, enter a real USDOT. The company name should
-appear, with the email masked.
+appear, with the email address FMCSA has on file.
 
 ---
 
@@ -248,7 +248,7 @@ In order, as a real carrier would:
    password only; no USDOT is asked for here. Finish
    with the emailed code. (No email? Step 5b is not done.)
 2. **Create the carrier profile** — this is where the USDOT goes in. The
-   masked census email should appear. Verify with the emailed code.
+   FMCSA email should appear. Verify with the emailed code.
 3. **Buy the starter pack** — 60 credits for $30. Use Stripe test card
    `4242 4242 4242 4242`. Balance should go to 60.
 4. **Request a CDL** from a test driver account. The driver should get an

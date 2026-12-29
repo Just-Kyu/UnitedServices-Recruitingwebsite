@@ -52,10 +52,15 @@
 
     A.busy(btn, true, 'Looking up');
     A.say('#usdot-msg', 'Asking FMCSA. This can take up to 30 seconds.');
-    var got = 'ok';
+    var got = 'ok', mail = null;
     syncCensus(n).then(function (g) {
       got = g;
       return A.rpc('lookup_usdot', { p_usdot: n });
+    }).then(function (rows) {
+      if (!rows || !rows[0] || !rows[0].has_email) return rows;
+      // Without the whole address the masked one still says enough to go on.
+      return A.rpc('usdot_email', { p_usdot: n }).then(function (m) { mail = m; return rows; },
+                                                       function () { return rows; });
     }).then(function (rows) {
       A.busy(btn, false);
       A.say('#usdot-msg', '');
@@ -95,11 +100,11 @@
             (where ? '<div><dt>Address on file</dt><dd>' + A.esc(where) + '</dd></div>' : '') +
             (f.status ? '<div><dt>FMCSA status</dt><dd>' + A.esc(f.status) + '</dd></div>' : '') +
             '<div><dt>Verification email</dt><dd>' +
-              (f.has_email ? A.esc(f.masked_email) : 'none on file') + '</dd></div>' +
+              (f.has_email ? A.esc(mail || f.masked_email) : 'none on file') + '</dd></div>' +
           '</div>' +
           (f.has_email
-            ? '<p class="hint">We will send a code to that address. It is the one FMCSA has ' +
-              'on file for this USDOT — we never show it in full, and we cannot change it.</p>'
+            ? '<p class="hint">This is the address FMCSA has on file for this USDOT, and we cannot ' +
+              'change it. Registering sends nothing: you choose when we email the code to it.</p>'
             : '<div class="note warn"><b>No address on file.</b> Around a third of carriers ' +
               'have none. Register and we will verify you by phone instead, on the number ' +
               'SAFER lists.</div>') +
@@ -215,8 +220,6 @@
       });
     }).then(function (f) {
       if (!f) return;
-      // Their own company, so the whole address. A lookup of any other USDOT
-      // still gives only the masked one.
       var to = carrier.contact_email || f.masked_email;
       el.textContent = f.has_email
         ? 'The code goes to ' + to + ', the address FMCSA has on file for this USDOT.'
