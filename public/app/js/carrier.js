@@ -215,11 +215,14 @@
       });
     }).then(function (f) {
       if (!f) return;
+      // Their own company, so the whole address. A lookup of any other USDOT
+      // still gives only the masked one.
+      var to = carrier.contact_email || f.masked_email;
       el.textContent = f.has_email
-        ? 'The code goes to ' + f.masked_email + ', the address FMCSA has on file for this USDOT.'
+        ? 'The code goes to ' + to + ', the address FMCSA has on file for this USDOT.'
         : 'FMCSA has no email address on file for this USDOT, so we verify you by phone.';
       // Name the inbox on the button itself: it is the company's, not theirs.
-      if (f.has_email) A.one('#v-send').textContent = 'Send code to ' + f.masked_email;
+      if (f.has_email) A.one('#v-send').textContent = 'Send code to ' + to;
       else byPhone();
     }).catch(function () { el.textContent = ''; });
   }
@@ -256,7 +259,7 @@
         throw new Error(res.j.error || 'Could not send the code');
       }
       A.one('#f-code').hidden = false;
-      A.say('#v-msg', 'Code sent to ' + (res.j.masked || 'the address on file') +
+      A.say('#v-msg', 'Code sent to ' + (carrier.contact_email || res.j.masked || 'the address on file') +
                       '. It expires in 30 minutes.', 'ok');
       A.one('#v-code').focus();
     }).catch(function (err) {

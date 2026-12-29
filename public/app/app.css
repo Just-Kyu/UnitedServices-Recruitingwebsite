@@ -183,6 +183,7 @@ body.app .card {
 body.app .card:hover { transform: none; border-color: var(--line-2); }
 .card + .card { margin-top: 14px; }
 #verify-banner .card { margin-bottom: 14px; }
+#v-send { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }   /* holds a whole email address */
 .wrap:has(#panel-settings.is-on) #verify-banner { display: none; }   /* settings has its own job */
 .panel.narrow { max-width: 720px; margin-inline: auto; }
 .pairs { margin: 14px 0 0; display: grid; gap: 12px 28px; }
