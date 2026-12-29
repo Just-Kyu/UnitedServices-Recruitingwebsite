@@ -159,7 +159,7 @@
         '<p class="hint" id="v-where" role="status"></p>' +
 
         '<div class="btn-row">' +
-          '<button class="b" id="v-send">Email me a code</button>' +
+          '<button class="b" id="v-send">Send code to the company</button>' +
           '<button class="b ghost" id="v-help">I cannot use that address</button>' +
         '</div>' +
         '<div id="v-msg"></div>' +
@@ -218,7 +218,9 @@
       el.textContent = f.has_email
         ? 'The code goes to ' + f.masked_email + ', the address FMCSA has on file for this USDOT.'
         : 'FMCSA has no email address on file for this USDOT, so we verify you by phone.';
-      if (!f.has_email) byPhone();
+      // Name the inbox on the button itself: it is the company's, not theirs.
+      if (f.has_email) A.one('#v-send').textContent = 'Send code to ' + f.masked_email;
+      else byPhone();
     }).catch(function () { el.textContent = ''; });
   }
 

@@ -203,6 +203,7 @@ async function mailRun() {
   await step('an unconfirmed company sees no names, phones or emails', async () => { const t = await car.content(); need(!/Dan|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });
   await step('cannot buy credits or unlock before verifying', async () => { await tab(car, 'credits'); await car.click('[data-pack="starter_60"]'); await sees(car, '#pack-msg', /verify your company/); });
   await step('verification code goes to the FMCSA address; wrong refused, right accepted', async () => {
+    await sees(car, '#v-send', /^send code to o\*\*\*@a\*\*\*\.com$/);
     await car.click('#v-send'); await sees(car, '#v-msg', /code sent to o/); const m = lastMail('owner@acme.com'); need(m, 'no email to the FMCSA address');
     await car.fill('#v-code', '000000'); await car.click('#v-check'); await sees(car, '#v-msg', /code is not right/); const [g] = await S.sql(`select attempts from carrier_verifications order by created_at desc limit 1`); need(g.attempts === 1, 'wrong guess not counted'); await car.fill('#v-code', /\d{6}/.exec(m.subject)[0]); await car.click('#v-check');
     await car.waitForFunction(() => !document.querySelector('#verify-banner').innerText);
