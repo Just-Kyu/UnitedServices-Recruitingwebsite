@@ -191,13 +191,13 @@ async function mailRun() {
 
   console.log('\n— Carrier: joining —');
   await step('sign up as a carrier with only an email and password', async () => { await signUp(car, 'sam@acme.com', 'carrier'); await sees(car, '#onboard', /register your company/); });
-  await step('USDOT: not in FMCSA, FMCSA down, and found with a masked email', async () => {
+  await step('USDOT: not in FMCSA, FMCSA down, and found with the whole email; looking up and registering email nobody', async () => {
     await car.fill('#o-usdot', '9999'); await car.click('#o-look'); await sees(car, '#o-found', /no carrier with USDOT 9999/);
     S.world.fmcsaDown = true; await car.fill('#o-usdot', '1111'); await car.click('#o-look'); await sees(car, '#o-found', /could not reach FMCSA/); S.world.fmcsaDown = false;
-    await car.click('#o-look'); await sees(car, '#o-found', /ACME FREIGHT LLC/); need(!/owner@acme/i.test(await car.innerText('body')), 'full email shown');
+    await car.click('#o-look'); await sees(car, '#o-found', /ACME FREIGHT LLC[\s\S]*owner@acme\.com/);
   });
   await step('after registering, the portal is filled in without a reload', async () => {
-    await car.click('#o-reg'); await sees(car, '#verify-banner', /confirm you are ACME/); await sees(car, '#supply', /credits to reveal/);
+    await car.click('#o-reg'); await sees(car, '#verify-banner', /confirm you are ACME/); need(!lastMail('owner@acme.com'), 'emailed the company without being asked'); await sees(car, '#supply', /credits to reveal/);
     await sees(car, '#results', /2 drivers match/); need(await car.locator('#f-category option').count() > 3, 'category filter is empty');
   });
   await step('an unconfirmed company sees no names, phones or emails', async () => { const t = await car.content(); need(!/Dan|777-8888|dan@d\.com|OH1234567/.test(t), 'private detail on the page'); });

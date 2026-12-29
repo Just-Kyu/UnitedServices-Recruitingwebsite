@@ -354,6 +354,7 @@ const CARRIER_DATA = {
   // ───────── carrier with no account: onboarding ─────────
   const EMPTY = JSON.parse(JSON.stringify(CARRIER_DATA));
   EMPTY.tables.carriers = [];
+  EMPTY.rpc.usdot_email = 'jerry@example.com';
   EMPTY.rpc.lookup_usdot = [{ usdot: 3747575, legal_name: 'KINGDOM MINDED ENTERPRISES LLC',
     dba_name: null, city: 'Antioch', state: 'TN', status: 'ACTIVE',
     has_email: true, masked_email: 'j***@e***.com', already_registered: false }];
@@ -373,7 +374,7 @@ const CARRIER_DATA = {
     await page.waitForTimeout(500);
     const found = await page.textContent('#o-found');
     r.push({ ok: /KINGDOM MINDED ENTERPRISES LLC/.test(found), msg: 'census identity shown' });
-    r.push({ ok: /j\*\*\*@e\*\*\*\.com/.test(found), msg: 'verification address masked, never full' });
+    r.push({ ok: /jerry@example\.com/.test(found) && /Registering sends nothing/.test(found), msg: 'whole verification address shown, and that registering emails nobody' });
     r.push({ ok: /This is us — register/.test(found), msg: 'register action offered' });
     r.push({ ok: asked === '{"usdot":3747575}' && /^Bearer ./.test(tok || ''),
              msg: 'FMCSA is asked live, with the number and the session only' });

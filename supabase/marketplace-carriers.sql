@@ -44,6 +44,15 @@ language sql stable security definer set search_path = public as $$
   where f.usdot = p_usdot;
 $$;
 
+-- The whole address, for the registration page: people should see where the
+-- code would go before they register. FMCSA publishes it. Carriers only, one
+-- company at a time, and only for a number already looked up.
+create or replace function public.usdot_email(p_usdot bigint) returns text
+language sql stable security definer set search_path = public as $$
+  select f.email from public.fmcsa_census f
+   where f.usdot = p_usdot and public.my_role() = 'carrier';
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Register. Creates the carrier, links the caller as owner, and files a
 -- support ticket when the USDOT is taken so the carrier reaches a person
@@ -279,6 +288,7 @@ revoke execute on function
   public.request_verify_help(text, text, text),
   public.category_supply(),
   public.mask_email(text),
+  public.usdot_email(bigint),
   public.lookup_usdot(bigint)
 from public, anon, authenticated;
 
@@ -288,6 +298,7 @@ grant execute on function
   public.request_verify_help(text, text, text),
   public.category_supply(),
   public.mask_email(text),
+  public.usdot_email(bigint),
   public.lookup_usdot(bigint)
 to authenticated;
 

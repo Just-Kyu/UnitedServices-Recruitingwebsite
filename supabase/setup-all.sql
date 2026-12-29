@@ -1096,6 +1096,12 @@ language sql stable security definer set search_path = public as $$
   where f.usdot = p_usdot;
 $$;
 
+create or replace function public.usdot_email(p_usdot bigint) returns text
+language sql stable security definer set search_path = public as $$
+  select f.email from public.fmcsa_census f
+   where f.usdot = p_usdot and public.my_role() = 'carrier';
+$$;
+
 create or replace function public.register_carrier(p_usdot bigint)
 returns table (
   carrier_id uuid, legal_name text, dba_name text, city text, state text,
@@ -1287,6 +1293,7 @@ revoke execute on function
   public.request_verify_help(text, text, text),
   public.category_supply(),
   public.mask_email(text),
+  public.usdot_email(bigint),
   public.lookup_usdot(bigint)
 from public, anon, authenticated;
 
@@ -1296,6 +1303,7 @@ grant execute on function
   public.request_verify_help(text, text, text),
   public.category_supply(),
   public.mask_email(text),
+  public.usdot_email(bigint),
   public.lookup_usdot(bigint)
 to authenticated;
 
