@@ -133,6 +133,9 @@ async function mailRun() {
 
   console.log('\n— Public site —');
   await step('the openings board shows live offers', async () => { await guest.goto(S.BASE + '/offers'); await sees(guest, 'body', /Old Offer Inc/); });
+  await step('the home page may load the pictures packed inside its 3D truck', async () => {
+    await guest.goto(S.BASE + '/'); const r = await guest.evaluate(() => fetch(URL.createObjectURL(new Blob(['x']))).then((x) => x.text(), (e) => String(e))); need(r === 'x', r);
+  });
   await step('driver application form reaches the database', async () => {
     await guest.goto(S.BASE + '/apply');
     for (let i = 0; i < 7 && !(await guest.locator('#apply-success.show').count()); i++) {
