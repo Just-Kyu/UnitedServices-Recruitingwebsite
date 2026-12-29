@@ -395,11 +395,15 @@ const CARRIER_DATA = {
       return page.textContent('#o-found');
     };
     r.push({ ok: /FMCSA has no carrier with USDOT 99/.test(await look()), msg: 'a wrong number is called wrong' });
-    await page.evaluate(() => { window.fetch = () => Promise.reject(new Error('network down')); });
+    await page.evaluate(() => { window.fetch = () => Promise.resolve(new Response('{}', { status: 503 })); });
     const t = await look();
     r.push({ ok: /could not reach FMCSA/.test(t) && !/has no carrier/.test(t),
              msg: 'an outage is not blamed on the carrier' });
     r.push({ ok: /Register anyway/.test(t), msg: 'and the phone route stays open' });
+    await page.evaluate(() => { window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); });
+    const off = await look() + await page.textContent('#usdot-msg');
+    r.push({ ok: /could not reach our website/.test(off) && !/FMCSA/.test(off) && !/Register anyway/.test(off),
+             msg: 'a blocked connection is not blamed on FMCSA' });
     return r;
   });
 
