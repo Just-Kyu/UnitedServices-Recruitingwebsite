@@ -26,12 +26,20 @@
     // Postgres raises an exception for every rule violation, so the message is
     // the useful part. Strip the SQLSTATE noise before showing it to a human.
     clean: function (e) {
+      if (A.offline(e)) return A.OFFLINE;
       var m = (e && (e.message || e.error_description || e.msg)) || String(e || 'Something went wrong');
       return m.replace(/^[A-Z0-9]{5}:\s*/, '')
               .replace(/^(ERROR|error):\s*/, '')
               .replace(/\s*CONTEXT:[\s\S]*$/, '')
               .trim();
     },
+
+    // The request never arrived: no internet, or a provider that blocks us.
+    // Each browser words it differently.
+    offline: function (e) {
+      return /failed to fetch|networkerror|load failed|network connection was lost/i.test((e && e.message) || '');
+    },
+    OFFLINE: 'Your connection could not reach our website. Check your internet, or turn your VPN on, then try again.',
 
     rpc: function (fn, args) {
       return sb.rpc(fn, args || {}).then(function (r) {

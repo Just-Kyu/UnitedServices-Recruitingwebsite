@@ -30,7 +30,8 @@
 
   // Ask the Worker to fetch this carrier from FMCSA. Never rejects: if FMCSA is
   // down, a copy we already hold still works, so the lookup goes ahead anyway.
-  // Resolves to false only when FMCSA could not be reached.
+  // Resolves to 'ok', 'fmcsa' when FMCSA did not answer, or 'offline' when this
+  // browser could not reach us at all -- the database may still answer it.
   function syncCensus(usdot) {
     return sb.auth.getSession().then(function (s) {
       var tok = s.data && s.data.session && s.data.session.access_token;
@@ -39,7 +40,7 @@
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok },
         body: JSON.stringify({ usdot: usdot })
       });
-    }).then(function (r) { return r.ok; }).catch(function () { return false; });
+    }).then(function (r) { return r.ok ? 'ok' : 'fmcsa'; }, function () { return 'offline'; });
   }
 
   A.one('#f-usdot').addEventListener('submit', function (e) {
@@ -51,19 +52,22 @@
 
     A.busy(btn, true, 'Looking up');
     A.say('#usdot-msg', 'Asking FMCSA. This can take up to 30 seconds.');
-    var reached = true;
-    syncCensus(n).then(function (ok) {
-      reached = ok;
+    var got = 'ok';
+    syncCensus(n).then(function (g) {
+      got = g;
       return A.rpc('lookup_usdot', { p_usdot: n });
     }).then(function (rows) {
       A.busy(btn, false);
       A.say('#usdot-msg', '');
       var f = rows && rows[0];
 
+      // Registering now would only strand them: the code needs our server too.
+      if (!f && got === 'offline') { A.say('#usdot-msg', A.OFFLINE, 'warn'); return; }
+
       if (!f) {
         A.one('#o-found').innerHTML =
           '<div class="card" style="margin-top:14px">' +
-          '<div class="note warn">' + (reached
+          '<div class="note warn">' + (got === 'ok'
             ? '<b>FMCSA has no carrier with USDOT ' + A.esc(n) + '.</b> ' +
               'Check the number. If it is right and brand new, you can still register ' +
               'and verify by phone.'
@@ -199,13 +203,13 @@
       if (f || asked) return f;
       asked = true;
       el.textContent = 'Looking up your company at FMCSA. This can take up to 30 seconds.';
-      return syncCensus(dot).then(function (ok) {
+      return syncCensus(dot).then(function (got) {
         return record().then(function (f) {
           if (f) { reload(); return null; }   // draws this card again, complete
-          el.textContent = ok
+          el.textContent = got === 'offline' ? A.OFFLINE : got === 'ok'
             ? 'FMCSA has no company with USDOT ' + dot + ', so we verify you by phone.'
             : 'FMCSA is not answering right now. Try again in a few minutes, or ask us to call you.';
-          if (ok) byPhone();
+          if (got === 'ok') byPhone();
           return null;
         });
       });
