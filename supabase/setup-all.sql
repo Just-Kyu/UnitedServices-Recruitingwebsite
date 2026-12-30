@@ -390,10 +390,59 @@ alter table public.driver_profiles add column if not exists availability text
   check (availability in ('now', 'soon', 'looking'));
 alter table public.driver_profiles add column if not exists published_at timestamptz;
 
+create or replace function public.has_contact(p text) returns boolean
+language plpgsql immutable set search_path = public as $$
+declare w text := lower(coalesce(p, '')); t text; m text; d text; i int;
+begin
+  if w ~ '[a-z0-9._%+-]+\s*(@|[(\[]\s*at\s*[)\]])\s*[a-z0-9-]+\s*(\.|[(\[]\s*dot\s*[)\]]|\sdot\s)\s*[a-z]'
+     or w ~ '(https?:|www\.|\m(t|wa)\.me\M|\mdot\s*com\M|[a-z0-9-]{2,}\.(com|net|org|info|biz|io)\M)'
+     or w ~ '(^|[^a-z0-9])@[a-z][a-z0-9._]{2,}'
+     or w ~ '\m(gmail|yahoo|hotmail|icloud|whats\s?app|telegram|viber|wechat|facebook|instagram|snapchat|tiktok)\M'
+     or w ~ '\m(call|text|dial|phone|ring|message|email)\s+(us|me)\M' then return true; end if;
+
+  t := translate(w, '０１２３４５６７８９_', '0123456789 ');
+  for i in 0..9 loop
+    t := replace(t, (array['zero','one','two','three','four','five','six','seven','eight','nine'])[i + 1], i::text);
+  end loop;
+  t := regexp_replace(t, '\moh?(?=[\s.-]*\d)', '0', 'g');
+  for i in 1..3 loop t := regexp_replace(t, '(\d)o', '\10', 'g'); end loop;
+  t := regexp_replace(t, '\d{1,3}(,\d{3})*,\d00\M', 'n', 'g');                       -- 150,000 miles
+  t := regexp_replace(t, '\m\d{1,4}[05]0\s*-\s*\$?\d{1,4}[05]0\M', 'n', 'g');        -- 2500-3000 a week
+
+  if t ~ '\d{3}[^a-z0-9$/%]{0,4}\d{3}[^a-z0-9$/%]{0,4}\d{4}'                         -- 555 123 4567
+     or t ~ '(\d[^a-z0-9$/%]{1,3}){6}\d(?!\d)'                                       -- 5 5 5 1 2 3 4
+     or t ~ '\m(\d\d[\s.-]{1,3}){4}\d\d\M' then return true; end if;                 -- 55 51 23 45 67
+
+  t := regexp_replace(t, '\m20[0-3]\d\M|\d?\.\d{1,3}\M', 'n', 'g');                  -- years, 0.65
+  for m in select x[1] from regexp_matches(t, '\d(?:[\s.()+*~|-]{0,3}\d){9,}', 'g') x loop
+    d := regexp_replace(m, '\D', '', 'g');
+    if length(d) = 10 or d ~ '^1\d{10}$' then return true; end if;
+  end loop;
+  return false;
+end $$;
+revoke execute on function public.has_contact(text) from public, anon, authenticated;
+
 create or replace function public.driver_profile_rules() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   new.cdl_class := 'A';                      -- the only class we place
+
+  if (new.first_name, new.last_name) is distinct from (old.first_name, old.last_name)
+     and (concat_ws(' ', new.first_name, new.last_name) ~ '[0-9@:/]' or public.has_contact(concat_ws(' ', new.first_name, new.last_name))
+          or greatest(length(new.first_name), length(new.last_name)) > 40) then
+    raise exception 'Write your name with letters only, as it is on your CDL.';
+  end if;
+  if new.city is distinct from old.city and (new.city ~ '[0-9@:/]' or public.has_contact(new.city) or length(new.city) > 60) then
+    raise exception 'Write only the name of the city.';
+  end if;
+  if new.state is distinct from old.state and new.state !~ '^[A-Za-z]{2}$' then
+    raise exception 'Write the state as two letters, like OH.';
+  end if;
+  if (new.desired_pay, new.equipment, new.routes, new.endorsements) is distinct from (old.desired_pay, old.equipment, old.routes, old.endorsements)
+     and (length(new.desired_pay) > 40 or public.has_contact(new.desired_pay)
+          or public.has_contact(array_to_string(new.equipment || new.routes || new.endorsements, ' '))) then
+    raise exception 'Leave out phone numbers, emails and links. Companies get your number only after you say yes to them.';
+  end if;
 
   if new.exp_months is distinct from old.exp_months then
     new.years_exp := trunc(new.exp_months / 12.0, 1);
@@ -760,10 +809,15 @@ create or replace function public.set_my_cdl(
   p_number text, p_dob date, p_issue date, p_expiry date, p_state text
 ) returns void
 language plpgsql security definer set search_path = public, extensions as $$
-declare v_driver uuid; v_key text := public.cdl_key();
+declare v_driver uuid; v_phone text; v_key text := public.cdl_key();
 begin
-  select id into v_driver from public.driver_profiles where user_id = auth.uid();
+  select id, phone into v_driver, v_phone from public.driver_profiles where user_id = auth.uid();
   if v_driver is null then raise exception 'no driver profile'; end if;
+  if p_number !~* '^[a-z0-9 *-]{1,25}$' then raise exception 'Write the CDL number as it is on your licence.'; end if;
+  if length(regexp_replace(p_number, '\D', '', 'g')) >= 10
+     and right(regexp_replace(p_number, '\D', '', 'g'), 10) = right(regexp_replace(v_phone, '\D', '', 'g'), 10) then
+    raise exception 'That is your phone number. Write your CDL number.';
+  end if;
   if v_key is null then raise exception 'cdl_key is not configured'; end if;
 
   insert into public.driver_cdl (driver_id, cdl_number_e, dob_e, issue_date, expiry_date, issue_state, updated_at)
@@ -2243,9 +2297,8 @@ declare t text;
 begin
   foreach t in array p loop
     if t is null then continue; end if;
-    if t ~* '[a-z0-9._%+-]+\s*(@|\(at\))\s*[a-z0-9-]+\.[a-z]' or t ~* '(https?://|www\.)'
-       or t ~ '\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}' then
-      raise exception 'Leave out phone numbers, emails and links. Drivers answer you here on the site.';
+    if public.has_contact(t) then
+      raise exception 'Leave out phone numbers, emails, links and "call us". Drivers answer you here on the site.';
     end if;
     if t ~* '\m(no|only)\s+(men|women|males?|females?)\M' or t ~* '\m(men|women|males?|females?)\s+only\M'
        or t ~* '\mage[sd]?\s*:?\s*\d' or t ~* '\m(under|over)\s+\d\d\s+(years|yrs)\s+old' then
@@ -2273,7 +2326,8 @@ create table if not exists public.carrier_profiles (
 create or replace function public.carrier_profile_rules() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public.check_company_text(new.about, new.truck, new.pay, new.home_time, array_to_string(new.benefits, ' '));
+  perform public.check_company_text(new.about, new.truck, new.pay, new.home_time,
+    array_to_string(new.benefits || new.equipment || new.routes || new.categories || new.hiring_states, ' '));
   if coalesce(array_length(new.benefits, 1), 0) > 12 then raise exception 'twelve benefits at most'; end if;
   new.updated_at := now();
   return new;
@@ -2314,7 +2368,8 @@ create index if not exists carrier_offers_carrier_idx on public.carrier_offers (
 create or replace function public.carrier_offer_rules() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public.check_company_text(new.title, new.pay, new.home_time, new.truck, new.details);
+  perform public.check_company_text(new.title, new.pay, new.home_time, new.truck, new.details,
+    concat_ws(' ', new.equipment, new.route, array_to_string(new.states, ' ')));
   if new.category = 'sap' then raise exception 'choose the kind of job, and tick the SAP box'; end if;
   if new.is_open and exists (select 1 from public.carriers where id = new.carrier_id and is_blocked) then
     raise exception 'this account is blocked';

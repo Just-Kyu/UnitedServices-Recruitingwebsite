@@ -196,7 +196,7 @@ insert into auth.users (id)
 select ('ffffffff-0000-0000-0000-00000000000'||g)::uuid from generate_series(1,6) g;
 insert into driver_profiles (id,user_id,first_name,last_name,city,state,years_exp,category,is_published)
 select ('eeeeeeee-0000-0000-0000-00000000000'||g)::uuid,
-       ('ffffffff-0000-0000-0000-00000000000'||g)::uuid, 'D'||g, 'Test',
+       ('ffffffff-0000-0000-0000-00000000000'||g)::uuid, 'D'||chr(96+g), 'Test',
        'Dallas','TX',2,'company_driver',true
   from generate_series(1,6) g;
 set role authenticated; set test.uid = '55555555-5555-5555-5555-555555555555';

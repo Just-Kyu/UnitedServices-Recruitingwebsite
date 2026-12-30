@@ -17,9 +17,8 @@ declare t text;
 begin
   foreach t in array p loop
     if t is null then continue; end if;
-    if t ~* '[a-z0-9._%+-]+\s*(@|\(at\))\s*[a-z0-9-]+\.[a-z]' or t ~* '(https?://|www\.)'
-       or t ~ '\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}' then
-      raise exception 'Leave out phone numbers, emails and links. Drivers answer you here on the site.';
+    if public.has_contact(t) then
+      raise exception 'Leave out phone numbers, emails, links and "call us". Drivers answer you here on the site.';
     end if;
     -- Title VII and the ADEA: a job ad may not screen on sex or age.
     if t ~* '\m(no|only)\s+(men|women|males?|females?)\M' or t ~* '\m(men|women|males?|females?)\s+only\M'
@@ -52,7 +51,8 @@ create table if not exists public.carrier_profiles (
 create or replace function public.carrier_profile_rules() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public.check_company_text(new.about, new.truck, new.pay, new.home_time, array_to_string(new.benefits, ' '));
+  perform public.check_company_text(new.about, new.truck, new.pay, new.home_time,
+    array_to_string(new.benefits || new.equipment || new.routes || new.categories || new.hiring_states, ' '));
   if coalesce(array_length(new.benefits, 1), 0) > 12 then raise exception 'twelve benefits at most'; end if;
   new.updated_at := now();
   return new;
@@ -97,7 +97,8 @@ create index if not exists carrier_offers_carrier_idx on public.carrier_offers (
 create or replace function public.carrier_offer_rules() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  perform public.check_company_text(new.title, new.pay, new.home_time, new.truck, new.details);
+  perform public.check_company_text(new.title, new.pay, new.home_time, new.truck, new.details,
+    concat_ws(' ', new.equipment, new.route, array_to_string(new.states, ' ')));
   -- An SAP driver is asked for with accepts_sap, so the two cannot disagree.
   if new.category = 'sap' then raise exception 'choose the kind of job, and tick the SAP box'; end if;
   if new.is_open and exists (select 1 from public.carriers where id = new.carrier_id and is_blocked) then

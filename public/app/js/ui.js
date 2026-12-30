@@ -154,6 +154,66 @@
 
   A.stamp = function (text, land) { return '<span class="stamp' + (land ? ' land' : '') + '">' + esc(text) + '</span>'; };
 
+  /* ── no phone numbers where the other side reads for free ───── */
+
+  // The same rule as public.has_contact in the database, which has the last
+  // word. Here it only says so while the person is still typing.
+  var DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+  A.contact = function (text) {
+    var w = String(text || '').toLowerCase();
+    if (/[a-z0-9._%+-]+\s*(@|[(\[]\s*at\s*[)\]])\s*[a-z0-9-]+\s*(\.|[(\[]\s*dot\s*[)\]]|\sdot\s)\s*[a-z]/.test(w) ||
+        /(https?:|www\.|\b(t|wa)\.me\b|\bdot\s*com\b|[a-z0-9-]{2,}\.(com|net|org|info|biz|io)\b)/.test(w) ||
+        /(^|[^a-z0-9])@[a-z][a-z0-9._]{2,}/.test(w) ||
+        /\b(gmail|yahoo|hotmail|icloud|whats\s?app|telegram|viber|wechat|facebook|instagram|snapchat|tiktok)\b/.test(w) ||
+        /\b(call|text|dial|phone|ring|message|email)\s+(us|me)\b/.test(w)) return true;
+    var t = w.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/_/g, ' ');
+    DIGITS.forEach(function (d, i) { t = t.split(d).join(i); });
+    t = t.replace(/\boh?(?=[\s.-]*\d)/g, '0');
+    for (var i = 0; i < 3; i++) t = t.replace(/(\d)o/g, '$10');
+    t = t.replace(/\d{1,3}(,\d{3})*,\d00\b/g, 'n').replace(/\b\d{1,4}[05]0\s*-\s*\$?\d{1,4}[05]0\b/g, 'n');
+    if (/\d{3}[^a-z0-9$\/%]{0,4}\d{3}[^a-z0-9$\/%]{0,4}\d{4}/.test(t) || /(\d[^a-z0-9$\/%]{1,3}){6}\d(?!\d)/.test(t) ||
+        /\b(\d\d[\s.-]{1,3}){4}\d\d\b/.test(t)) return true;
+    return (t.replace(/\b20[0-3]\d\b|\d?\.\d{1,3}\b/g, 'n').match(/\d(?:[\s.()+*~|-]{0,3}\d){9,}/g) || []).some(function (m) {
+      var d = m.replace(/\D/g, '');
+      return d.length === 10 || /^1\d{10}$/.test(d);
+    });
+  };
+
+  // Watches fields and says what is wrong under each. rules: { '#id': message };
+  // the ones in `plain` (a name, a city) refuse any digit too. Returns a
+  // function that gives the first bad field, so a form can stop there.
+  A.watch = function (rules, plain) {
+    function bad(id) {
+      var v = A.one(id).value;
+      return A.contact(v) || ((plain || []).indexOf(id) !== -1 && /[0-9@:\/]/.test(v));
+    }
+    function mark(id) {
+      var el = A.one(id), b = bad(id), no = el.nextElementSibling;
+      if (!no || no.className !== 'no') {
+        el.insertAdjacentHTML('afterend', '<i class="no" role="alert"></i>');
+        no = el.nextElementSibling;
+      }
+      no.textContent = b ? rules[id] : '';
+      el.setAttribute('aria-invalid', b);
+    }
+    Object.keys(rules).forEach(function (id) { A.one(id).addEventListener('input', function () { mark(id); }); });
+    return function () {
+      var id = Object.keys(rules).filter(bad)[0];
+      if (!id) return null;
+      mark(id);
+      return { el: A.one(id), why: rules[id] };
+    };
+  };
+
+  // The same card without what would be refused, so a preview never shows it.
+  A.free = function (o) {
+    var c = Object.assign({}, o);
+    ['about', 'truck', 'pay', 'home_time', 'desired_pay', 'city', 'first_name'].forEach(function (k) {
+      if (c[k] && (A.contact(c[k]) || (/^(city|first_name)$/.test(k) && /[0-9@:\/]/.test(c[k])))) c[k] = null;
+    });
+    return c;
+  };
+
   // A company the way it is written on its truck door.
   A.door = function (c, land) {
     return '<div class="door"><b>' + esc(c.legal_name) + '</b>' +

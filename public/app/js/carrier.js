@@ -907,8 +907,11 @@
         '<label class="field"><span>Anything else</span><textarea id="e-details" rows="4" maxlength="1500" placeholder="Freight, lanes, orientation, bonus.">' + A.esc(o.details || '') + '</textarea></label>' +
         '<div id="e-msg" role="status"></div><div class="btn-row"><button class="b" id="e-save" type="submit">' + (id ? 'Save' : 'Post offer') + '</button></div></form>');
     A.sheetOn('');
+    var badOffer = A.watch({ '#e-title': NO_CONTACT, '#e-pay': NO_CONTACT, '#e-home_time': NO_CONTACT, '#e-truck': NO_CONTACT, '#e-details': NO_CONTACT });
     A.one('#f-offer-edit').addEventListener('submit', function (e) {
       e.preventDefault();
+      var bad = badOffer();
+      if (bad) { A.say('#e-msg', bad.why, 'warn'); bad.el.focus(); return; }
       var v = function (k) { return A.one('#e-' + k).value.trim() || null; }, states = A.stateList(v('states')), year = Number(v('truck_year')) || null;
       if (!v('title') || v('title').length < 3) { A.say('#e-msg', 'Give the offer a title.', 'warn'); return; }
       if (!states) { A.say('#e-msg', 'Write states as two letters, like OH, PA.', 'warn'); return; }
@@ -957,7 +960,7 @@
       pay: v('pay'), home_time: v('home'), benefits: picked('#c-benefits') };
   }
   function previewCompany() {
-    if (carrier) A.one('#company-preview').innerHTML = A.companyCard(Object.assign({}, carrier, company(), { verified: verified() }), labels);
+    if (carrier) A.one('#company-preview').innerHTML = A.companyCard(Object.assign({}, carrier, A.free(company()), { verified: verified() }), labels);
   }
   function drawCompany() {
     var c = about;
@@ -973,10 +976,13 @@
   function loadCompany() {
     return sb.from('carrier_profiles').select('*').limit(1).then(function (r) { about = (r.data || [])[0] || null; drawCompany(); start(); });
   }
+  var NO_CONTACT = 'Leave out phone numbers, emails, links and “call us”. Drivers answer you here on the site.';
+  var badCompany = A.watch({ '#c-about': NO_CONTACT, '#c-truck': NO_CONTACT, '#c-pay': NO_CONTACT, '#c-home': NO_CONTACT });
   A.one('#f-company').addEventListener('input', previewCompany);
   A.one('#f-company').addEventListener('submit', function (e) {
     e.preventDefault();
-    var btn = A.one('#c-save'), row = company();
+    var btn = A.one('#c-save'), row = company(), bad = badCompany();
+    if (bad) { A.say('#company-msg', bad.why, 'warn'); bad.el.focus(); return; }
     if (!row.hiring_states) { A.say('#company-msg', 'Write states as two letters, like OH, PA.', 'warn'); return; }
     if (row.truck_year && (row.truck_year < 1990 || row.truck_year > 2040)) { A.say('#company-msg', 'Check the truck year.', 'warn'); return; }
     A.busy(btn, true, 'Saving');
