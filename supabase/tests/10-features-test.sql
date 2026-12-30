@@ -46,9 +46,9 @@ insert into carrier_offers (id, carrier_id, title, category, equipment, route, m
   ('0f000000-0000-0000-0000-000000000001', 'ca000000-0000-0000-0000-000000000001', 'Reefer OTR, home weekly', 'company_driver', 'Reefer', 'OTR', 24, '{OH,PA}', '$0.65/mi');
 select pg_temp.refused($$update carrier_offers set details = 'Call (555) 123-4567'$$, 'phone numbers', 'a phone number in an offer is refused');
 select pg_temp.refused($$update carrier_profiles set about = 'write to boss@acme.com'$$, 'phone numbers', 'an email in a company profile is refused');
-select pg_temp.refused($$update carrier_profiles set home_time = '9500594959 call us'$$, 'phone numbers', 'nor may it hide in home time');
-select pg_temp.refused($$update carrier_profiles set pay = 'nine five zero, zero five nine, four nine five nine'$$, 'phone numbers', 'or be written in words');
-select pg_temp.refused($$update carrier_profiles set benefits = '{"9 5 0 0 5 9 4 9 5 9"}'$$, 'phone numbers', 'or be sent past the page as a benefit');
+select pg_temp.refused($$update carrier_profiles set home_time = '3005550143 call us'$$, 'phone numbers', 'nor may it hide in home time');
+select pg_temp.refused($$update carrier_profiles set pay = 'three zero zero, five five five, zero one four three'$$, 'phone numbers', 'or be written in words');
+select pg_temp.refused($$update carrier_profiles set benefits = '{"3 0 0 5 5 5 0 1 4 3"}'$$, 'phone numbers', 'or be sent past the page as a benefit');
 select pg_temp.refused($$select has_contact('x')$$, 'permission denied', 'the rule itself cannot be probed');
 set test.uid = 'd1000000-0000-0000-0000-000000000001';
 select pg_temp.refused($$update driver_profiles set desired_pay = '$0.70 text 555 777 8888'$$, 'phone numbers', 'a driver cannot write a number as pay');

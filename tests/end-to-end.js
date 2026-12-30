@@ -285,7 +285,7 @@ async function mailRun() {
   console.log('\n— Offers, chat, hiring board, alerts —');
   await step('company profile is saved and previewed', async () => {
     await tab(car, 'company'); await car.fill('#c-about', 'Call us at 555-111-2222'); await car.click('#c-save'); await sees(car, '#company-msg', /phone|email|link/);
-    await car.fill('#c-home', '9500594959 call us'); await sees(car, '#f-company', /Home time[\s\S]*Leave out phone numbers/); need(!/9500594959|555-111/.test(await car.innerText('#company-preview')), 'the preview shows a number'); await car.fill('#c-home', '');
+    await car.fill('#c-home', '3005550143 call us'); await sees(car, '#f-company', /Home time[\s\S]*Leave out phone numbers/); need(!/3005550143|555-111/.test(await car.innerText('#company-preview')), 'the preview shows a number'); await car.fill('#c-home', '');
     await car.fill('#c-about', 'Family company, steady freight.'); await car.check('#c-equipment input[value="Reefer"]', { force: true }); await car.fill('#c-states', 'oh, pa'); await car.fill('#c-truck', 'Freightliner Cascadia'); await car.fill('#c-year', '2024');
     await car.click('#c-save'); await sees(car, '#company-msg', /saved/); await sees(car, '#company-preview', /steady freight[\s\S]*2024 Freightliner Cascadia[\s\S]*OH/);
   });
