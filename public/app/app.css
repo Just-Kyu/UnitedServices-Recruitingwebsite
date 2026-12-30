@@ -374,14 +374,20 @@ span.chip.bad { color: var(--bad-text); background: var(--bad-soft); }
 .map .on path { fill: var(--fg); }
 .map:has(.on) .has:not(.on) { opacity: .4; }
 
-/* The truck drives to wherever the number says. */
-.road { position: relative; height: 74px; --at: 0; --tw: 168px; }
+/* The truck stands where the number says, and the road runs under it all the
+   time. --spin is one turn of a wheel at the speed of the road, 56px a second. */
+.road { position: relative; height: 74px; --at: 0; --tw: 168px; --spin: .63s; }
 .road .rig { position: absolute; bottom: 9px; width: var(--tw); left: calc(var(--at) * (100% - var(--tw))); transition: left 1.1s cubic-bezier(.45, .05, .25, 1); }
-.road .tar { position: absolute; inset: auto 0 0; height: 9px; border-top: 2px solid var(--fg); background: repeating-linear-gradient(90deg, var(--fg-faint) 0 16px, transparent 16px 28px) 0 100% / 28px 2px repeat-x; }
+.road .tar { position: absolute; inset: auto 0 0; height: 9px; border-top: 2px solid var(--fg); }
+.road .lane, .road .posts { position: absolute; inset: auto 0 0; overflow: hidden; }
+.road .lane { height: 2px; } .road .posts { bottom: 9px; height: 13px; }
+.road .lane::before, .road .posts::before { content: ""; position: absolute; inset: 0 -168px 0 0; background: repeating-linear-gradient(90deg, var(--fg-faint) 0 16px, transparent 16px 28px); }
+.road .posts::before { background: repeating-linear-gradient(90deg, transparent 0 82px, var(--line) 82px 84px); }
+.road .truck.solo { width: 49.2%; margin-left: auto; }
 .road .flag { position: absolute; right: 0; bottom: 9px; width: 2px; height: 56px; background: var(--fg-faint); }
 .road .flag::after { content: ""; position: absolute; right: 2px; top: 0; width: 24px; height: 16px; opacity: .55; background: repeating-conic-gradient(var(--fg) 0 25%, transparent 0 50%) 0 0 / 8px 8px; outline: 1px solid var(--fg-faint); }
 .road.there .flag::after { opacity: 1; }
-@media (max-width: 420px) { .road { --tw: 132px; height: 62px; } .road .flag { height: 48px; } }
+@media (max-width: 420px) { .road { --tw: 132px; --spin: .49s; height: 62px; } .road .flag { height: 48px; } }
 
 /* A ring that empties, or a score out of ten. */
 .ring { position: relative; flex: none; display: grid; place-items: center; width: 54px; height: 54px; }
@@ -453,7 +459,7 @@ body.app .lic-h b { color: inherit; font: 800 13px/1 var(--font-display); letter
 .lic-f > div { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .lic-f > div .tag { white-space: normal; }
 .lic-f .truck { flex: none; width: 132px; }
-.lic-f .truck.solo { width: 58px; }
+.lic-f .truck.solo { width: 65px; }
 .lic-f .stamp { margin: 6px 0 4px 6px; padding: 4px 9px 3px; font-size: 11px; border-width: 2px; }
 @container (max-width: 330px) { .groups > div { grid-template-columns: 1fr; gap: 5px; } .lic-b { grid-template-columns: 58px minmax(0, 1fr) auto; gap: 10px; } }
 .dcard .foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px 16px; margin-top: 10px; padding: 0 4px; flex-wrap: wrap; }
@@ -648,12 +654,15 @@ body.app dialog::backdrop { background: rgba(0, 0, 0, .62); }
   .panel > :nth-child(n+4), .rise > :nth-child(4), .deck > :nth-child(4), .stack > :nth-child(4) { animation-delay: .18s; }
   .deck > :nth-child(5) { animation-delay: .24s; } .deck > :nth-child(6) { animation-delay: .3s; }
 
-  .road.go .wh, .rolls .wh { animation: sp .55s linear infinite; }
-  .road.go .tar { animation: lane .35s linear infinite; }
-  @keyframes lane { to { background-position: -28px 100%; } }
+  .road .wh, .rolls .wh { animation: sp var(--spin, .55s) linear infinite; }
+  .road .lane::before, .road .posts::before { animation: lane 3s linear infinite; }
+  @keyframes lane { to { transform: translateX(-168px); } }
+  .road .rig { animation: drift 5s ease-in-out infinite alternate; }
+  .road.there .rig { --drift: -12px; }
+  @keyframes drift { to { translate: var(--drift, 12px) 0; } }
   .road.there .flag::after { animation: wave 1.6s ease-in-out infinite; }
   @keyframes wave { 50% { transform: skewY(-9deg); } }
-  .rolls { animation: hum .5s ease-in-out infinite alternate; }
+  .road .bob, .rolls .bob { animation: hum .45s ease-in-out infinite alternate; }
   @keyframes hum { to { translate: 0 .7px; } }
   .buzz { animation: buzz 1.8s ease-in-out infinite; }
   @keyframes buzz { 50% { opacity: .25; } }
