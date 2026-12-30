@@ -121,7 +121,9 @@ async function mailRun() {
   Object.assign(S.world.fmcsa, {
     1111: { dot_number: '1111', legal_name: 'ACME FREIGHT LLC', email_address: 'OWNER@ACME.COM', phone: '5551112222', phy_city: 'COLUMBUS', phy_state: 'OH', status_code: 'A', mcs150_date: '20250401 0000' },
     3333: { dot_number: '3333', legal_name: 'LATE FREIGHT LLC', email_address: 'BOSS@LATE.COM', telephone: '5552223333', phy_city: 'TOLEDO', phy_state: 'OH', mcs150_date: '30-JUL-26' },
-    2222: { dot_number: '2222', legal_name: 'BETA HAULING INC', phone: '5553334444', phy_city: 'DAYTON', phy_state: 'OH', status_code: 'A' } });
+    2222: { dot_number: '2222', legal_name: 'BETA HAULING INC', phone: '5553334444', phy_city: 'DAYTON', phy_state: 'OH', status_code: 'A' },
+    4444: { dot_number: '4444', legal_name: 'DEAD MAILBOX LLC', email_address: 'GONE@DEAD.COM', phone: '5554445555', phy_city: 'AKRON', phy_state: 'OH', status_code: 'A' },
+    5555: { dot_number: '5555', legal_name: 'PARKED TRUCKS LLC', email_address: 'BOSS@PARKED.COM', phone: '5556667777', phy_city: 'AKRON', phy_state: 'OH', status_code: 'I' } });
 
   console.log('\n— Setup —');
   await step('one paste sets the database up, twice over, keeping the encryption key', async () => {
@@ -256,9 +258,27 @@ async function mailRun() {
     const p = await person(); S.world.fmcsaDown = true; await signIn(p, 'ann@late.com'); await sees(p, '#verify-banner', /FMCSA is not answering/); S.world.fmcsaDown = false; const n = S.world.emails.length;
     await p.click('#v-send'); await sees(p, '#v-msg', /code sent to b/); need(S.world.emails.slice(n).some((m) => m.to === 'boss@late.com' && /LATE FREIGHT/.test(m.text)), 'code not sent, or without the company name'); await p.context().close();
   });
-  await step('no FMCSA email: ask for a call', async () => {
-    await signUp(car2, 'bo@beta.com', 'carrier'); await register(car2, '2222'); await sees(car2, '#verify-banner', /BETA[\s\S]*no email address on file/); need(!await car2.isVisible('#v-send'), 'offers a code it cannot send');
-    await car2.fill('#h-name', 'Bo'); await car2.fill('#h-phone', '5559990000'); await car2.click('#h-send'); await sees(car2, '#v-msg', /request received/);
+  await step('no FMCSA email: the only way is a request to the admin, and it says 1-2 work days before and after', async () => {
+    await signUp(car2, 'bo@beta.com', 'carrier'); await car2.fill('#o-usdot', '2222'); await car2.click('#o-look'); await sees(car2, '#o-found', /no email for this company[\s\S]*request to our admin[\s\S]*expect a response in 1-2 work days/);
+    await register(car2, '2222'); await sees(car2, '#verify-banner', /BETA[\s\S]*no email address on file[\s\S]*ask our admin[\s\S]*expect a response in 1-2 work days/); need(!await car2.isVisible('#v-send'), 'offers a code it cannot send');
+    await car2.fill('#h-name', 'Bo'); await car2.fill('#h-phone', '5559990000'); await car2.click('#h-send'); await sees(car2, '#v-asked', /request is with our admin[\s\S]*expect a response in 1-2 work days/); need(!await car2.isVisible('#h-send'), 'asks twice');
+    await car2.reload(); await sees(car2, '#v-asked', /expect a response in 1-2 work days/); await car2.waitForTimeout(300); need(!await car2.isVisible('#h-send') && !await car2.isVisible('#v-send'), 'forgotten after a reload');
+  });
+  await step('FMCSA email that no longer exists: the page says so by itself and opens the request; a stranger cannot fake it', async () => {
+    const p = await person(); await signUp(p, 'di@dead.com', 'carrier'); await p.fill('#o-usdot', '4444'); await p.click('#o-look'); await sees(p, '#o-found', /no access to that inbox\?[\s\S]*expect a response in 1-2 work days/); await register(p, '4444');
+    await p.click('#v-send'); await sees(p, '#v-msg', /code sent to gone@dead\.com/); const m = lastMail('gone@dead.com');
+    await p.reload(); await sees(p, '#v-msg', /already sent a code/); need(await p.isVisible('#v-code'), 'nowhere to type a code sent before the reload');
+    const tell = (type, email_id, bounce) => fetch(S.BASE + '/api/mail-events', { method: 'POST', body: JSON.stringify({ type, data: { email_id, bounce } }) }).then((r) => r.status);
+    const back = async () => (await S.sql('select count(*)::int n from carrier_verifications where bounced_at is not null'))[0].n;
+    await Promise.all([tell('email.delivered', m.id), tell('email.bounced', m.id, { type: 'Transient' }), tell('email.bounced', 'x'), tell('email.bounced', '00000000-0000-4000-8000-000000000000')]); need(await back() === 0, 'marked as returned when it was not');
+    await p.click('#v-send'); await sees(p, '#v-msg', /code sent to gone/); need(await tell('email.bounced', lastMail('gone@dead.com').id, { type: 'Permanent' }) === 200 && await back() === 1, 'not marked');
+    await p.waitForFunction(() => /could not be delivered/.test(document.querySelector('#v-msg').innerText), null, { timeout: 9000 }); need(!await p.isVisible('#v-code') && !await p.isVisible('#v-send') && await p.isVisible('#h-send'), 'request form not opened');
+    await p.fill('#h-name', 'Di'); await p.click('#h-send'); await sees(p, '#v-asked', /expect a response in 1-2 work days/); await p.context().close();
+  });
+  await step('a company FMCSA lists as inactive cannot register, on the page or past it; once fixed at FMCSA it can', async () => {
+    const p = await person(); await signUp(p, 'pat@parked.com', 'carrier'); await p.fill('#o-usdot', '5555'); await p.click('#o-look'); await sees(p, '#o-found', /PARKED TRUCKS LLC[\s\S]*inactive/); need(!await p.locator('#o-reg').count(), 'register offered');
+    const r = await p.evaluate(() => window.USR.rpc('register_carrier', { p_usdot: 5555, p_terms: '2026-12-28.2' }).then(() => 'registered', (e) => window.USR.clean(e))); need(/inactive/.test(r), r);
+    S.world.fmcsa[5555].status_code = 'A'; await p.click('#o-look'); await sees(p, '#o-found', /this is us/); await p.context().close();
   });
 
   console.log('\n— Carrier: paying —');
@@ -407,7 +427,8 @@ async function mailRun() {
   console.log('\n— Operator —');
   await step('drivers and carriers are kept out of the operations console', async () => { await drv.goto(S.BASE + '/app/admin'); await drv.waitForTimeout(700); need(!/Revenue/.test(await drv.innerText('body')), 'driver can see it'); });
   await step('operator signs in and sees today\'s work', async () => { await signIn(op, 'admin@us-unitedservices.com', 'operator-pass'); await op.waitForURL('**/app/admin'); await sees(op, '#stats', /carriers[\s\S]*drivers/); await sees(op, '#verify-list', /BETA HAULING[\s\S]*asked for help[\s\S]*5553334444/); await sees(op, '#ticket-list', /duplicate usdot/); await sees(op, '#dispute-list', /ACME/); });
-  await step('mark a carrier verified by phone', async () => { await op.locator('#verify-list .qrow', { hasText: 'BETA' }).locator('.note-in').fill('Spoke to Bo on SAFER number'); await op.locator('#verify-list .qrow', { hasText: 'BETA' }).locator('[data-verify]').click(); await op.waitForFunction(() => !/BETA/.test(document.querySelector('#verify-list').innerText)); need((await S.sql('select status from carriers where usdot=2222'))[0].status === 'verified', 'not verified'); });
+  await step('mark a carrier verified by phone', async () => { await op.locator('#verify-list .qrow', { hasText: 'BETA' }).locator('.note-in').fill('Spoke to Bo on SAFER number'); await op.locator('#verify-list .qrow', { hasText: 'BETA' }).locator('[data-verify]').click(); await op.waitForFunction(() => !/BETA/.test(document.querySelector('#verify-list').innerText)); need((await S.sql('select status from carriers where usdot=2222'))[0].status === 'verified', 'not verified');
+    await mailRun(); const m = lastMail('bo@beta.com', /is verified/); need(m && /BETA HAULING INC/.test(m.text), 'the company was not told'); });
   await step('close a support ticket', async () => { const n = await op.locator('[data-ticket]').count(); await op.locator('[data-ticket]').first().click(); await op.waitForFunction((k) => document.querySelectorAll('[data-ticket]').length === k - 1, n); });
   await step('approve a refund, once', async () => { const b = await credits(1111); await op.locator('#dispute-list .note-in').first().fill('Checked the call log'); await op.click('[data-dispute][data-ok="1"]'); await sees(op, '#dispute-list', /no open disputes/); need(await credits(1111) === b + 60, 'balance wrong'); await car.goto(S.BASE + '/app/carrier'); await deal(car, 'Dan Driver'); await car.waitForTimeout(600); need(await car.locator('[data-refund]').count() === 0, 'can claim again'); });
   await step('add credits by hand; block and unblock a carrier', async () => {
@@ -431,7 +452,7 @@ async function mailRun() {
   });
   await step('the operator hears about orders and calls for help, by email and on the phone', async () => {
     const mine = await phone(op, 'op'), me = 'admin@us-unitedservices.com'; await mailRun();
-    const m = lastMail(me, /BETA HAULING INC wants to buy 100 credits/); need(m && /\$96\.00[\s\S]*Email: bo@beta\.com[\s\S]*\/app\/admin/.test(m.text), JSON.stringify(m)); need(lastMail(me, /needs a call to be verified/) && lastMail(me, /second sign-up for ACME/i) && lastMail(me, /60 credits back/), 'help, duplicate or dispute not told');
+    const m = lastMail(me, /BETA HAULING INC wants to buy 100 credits/); need(m && /\$96\.00[\s\S]*Email: bo@beta\.com[\s\S]*\/app\/admin/.test(m.text), JSON.stringify(m)); need(lastMail(me, /BETA HAULING INC asks you to verify them/) && lastMail(me, /second sign-up for ACME/i) && lastMail(me, /60 credits back/), 'help, duplicate or dispute not told');
     const key = S.env.STRIPE_SECRET_KEY; delete S.env.STRIPE_SECRET_KEY; try { await tab(car2, 'credits'); await car2.click('[data-pack="pack_200"]'); await sees(car2, '#pack-msg', /request sent: 200/); } finally { S.env.STRIPE_SECRET_KEY = key; }
     const n = await mine.got(); need(/wants to buy 200 credits/.test(n.title) && n.url === '/app/admin#today', JSON.stringify(n));
     await op.goto(S.BASE + '/app/admin#settings'); await op.reload(); await sees(op, '#s-to', /admin@us-unitedservices\.com/); need(!await op.locator('#s-gone').count(), 'offers to delete the operator');

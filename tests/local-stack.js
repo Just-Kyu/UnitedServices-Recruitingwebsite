@@ -220,8 +220,8 @@ globalThis.fetch = async (u, o = {}) => {
   if (url.startsWith(BASE)) return real(u, o);
   const ok = (d, s = 200) => new Response(JSON.stringify(d), { status: s });
   if (url.startsWith('https://api.resend.com/emails')) {
-    const m = JSON.parse(o.body); world.emails.push({ from: 'site', to: m.to[0], subject: m.subject, text: m.text });
-    return ok({ id: 'e' });
+    const m = JSON.parse(o.body); const id = require('crypto').randomUUID(); world.emails.push({ from: 'site', id, to: m.to[0], subject: m.subject, text: m.text });
+    return ok({ id });
   }
   if (url.startsWith('https://fcm.googleapis.com/')) {
     if (world.pushGone) return new Response('', { status: 410 });
