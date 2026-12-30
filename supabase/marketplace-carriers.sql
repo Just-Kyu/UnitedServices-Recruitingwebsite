@@ -39,7 +39,8 @@ language sql stable security definer set search_path = public as $$
     f.usdot, f.legal_name, f.dba_name, f.city, f.state, f.status,
     (f.email is not null and f.email <> '') as has_email,
     public.mask_email(f.email) as masked_email,
-    exists (select 1 from public.carriers c where c.usdot = p_usdot) as already_registered
+    exists (select 1 from public.carriers c
+             where c.usdot = p_usdot and (c.closed_at is null or c.is_blocked)) as already_registered
   from public.fmcsa_census f
   where f.usdot = p_usdot;
 $$;
@@ -58,7 +59,8 @@ $$;
 -- support ticket when the USDOT is taken so the carrier reaches a person
 -- rather than a dead end.
 -- ---------------------------------------------------------------------------
-create or replace function public.register_carrier(p_usdot bigint)
+drop function if exists public.register_carrier(bigint);
+create or replace function public.register_carrier(p_usdot bigint, p_terms text default null)
 returns table (
   carrier_id uuid, legal_name text, dba_name text, city text, state text,
   has_email boolean, masked_email text, status text
@@ -93,7 +95,9 @@ begin
   -- the function back, ticket included, so the carrier would be told to
   -- contact support while no message was ever created. The caller reads the
   -- status and shows that message itself.
-  select id into v_existing from public.carriers where usdot = p_usdot;
+  -- A deleted account leaves its number free, unless we had blocked the company.
+  select id into v_existing from public.carriers
+   where usdot = p_usdot and (closed_at is null or is_blocked) limit 1;
   if v_existing is not null then
     insert into public.support_tickets (kind, usdot, email, message)
     values ('duplicate_usdot', p_usdot,
@@ -112,20 +116,21 @@ begin
     return;
   end if;
 
+  if coalesce(p_terms, '') !~ '^\d{4}-\d{2}-\d{2}(\.\d+)?$' then raise exception 'agree to the Terms of use first'; end if;
   select * into v_census from public.fmcsa_census where usdot = p_usdot;
 
-  insert into public.carriers (usdot, legal_name, dba_name, city, state, contact_email, status)
+  insert into public.carriers (usdot, legal_name, dba_name, city, state, contact_email, status, terms_version, terms_accepted_at)
   values (p_usdot,
           coalesce(v_census.legal_name, 'USDOT ' || p_usdot),
           v_census.dba_name, v_census.city, v_census.state, v_census.email,
-          'unverified')
+          'unverified', p_terms, now())
   returning id into v_id;
 
   insert into public.carrier_users (carrier_id, user_id, is_owner)
   values (v_id, v_uid, true);
 
   perform public.audit('carrier_registered', 'carrier', v_id,
-    jsonb_build_object('usdot', p_usdot, 'in_census', v_census.usdot is not null));
+    jsonb_build_object('usdot', p_usdot, 'in_census', v_census.usdot is not null, 'terms', p_terms));
 
   return query
   select v_id,
@@ -134,6 +139,18 @@ begin
          v_census.email is not null,
          public.mask_email(v_census.email),
          'unverified'::text;
+end $$;
+
+-- A company registered before we asked, or the terms have changed since.
+create or replace function public.accept_terms(p_version text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_carrier uuid := public.my_carrier_id();
+begin
+  if v_carrier is null then raise exception 'not a carrier'; end if;
+  if coalesce(p_version, '') !~ '^\d{4}-\d{2}-\d{2}(\.\d+)?$' then raise exception 'which terms?'; end if;
+  update public.carriers set terms_version = p_version, terms_accepted_at = now()
+   where id = v_carrier and terms_version is distinct from p_version;
+  if found then perform public.audit('terms_accepted', 'carrier', v_carrier, jsonb_build_object('terms', p_version)); end if;
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -151,7 +168,7 @@ begin
          city          = coalesce(c.city, new.city),
          state         = coalesce(c.state, new.state),
          contact_email = coalesce(c.contact_email, new.email)
-   where c.usdot = new.usdot
+   where c.usdot = new.usdot and c.closed_at is null
      and (c.contact_email is null or c.legal_name = 'USDOT ' || c.usdot);
   return null;
 end $$;
@@ -282,7 +299,8 @@ $$;
 -- Same reason as in marketplace-schema.sql: strip PUBLIC first, because these
 -- functions are created after that file's blanket revoke ran.
 revoke execute on function
-  public.register_carrier(bigint),
+  public.register_carrier(bigint, text),
+  public.accept_terms(text),
   public.issue_verification_code(uuid),
   public.verify_carrier_code(text),
   public.request_verify_help(text, text, text),
@@ -293,7 +311,8 @@ revoke execute on function
 from public, anon, authenticated;
 
 grant execute on function
-  public.register_carrier(bigint),
+  public.register_carrier(bigint, text),
+  public.accept_terms(text),
   public.verify_carrier_code(text),
   public.request_verify_help(text, text, text),
   public.category_supply(),

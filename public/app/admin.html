@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=16">
-<link rel="stylesheet" href="app.css?v=28">
+<link rel="stylesheet" href="app.css?v=29">
 </head>
 <body class="app" data-band="ink">
 
@@ -32,8 +32,10 @@
     <button class="tab is-on" data-panel="today">Today</button>
     <button class="tab" data-panel="carriers">Carriers</button>
     <button class="tab" data-panel="drivers">Drivers</button>
+    <button class="tab" data-panel="jobs">Jobs</button>
     <button class="tab" data-panel="board">Compliance</button>
     <button class="tab" data-panel="audit">Audit</button>
+    <button class="tab" data-panel="settings">Settings</button>
   </nav>
 
   <!-- ═══════════════════ TODAY ═══════════════════ -->
@@ -59,9 +61,10 @@
     <div id="ticket-list"><div class="empty">Loading…</div></div>
 
     <h2 class="qh">Disputes <span class="qn" id="n-disputes"></span></h2>
-    <p class="hint">A carrier paid to reveal a driver's contact details and says
-       the driver never responded. Approving returns the credits. Either way the
-       carrier keeps the details — that cannot be un-shown.</p>
+    <p class="hint">Two kinds. A carrier says a driver never responded: refunding
+       returns the credits, and the carrier keeps the details either way. Or a
+       <b>driver</b> says nobody called: ask the carrier, then put the driver
+       back on the board or keep the hold. No credits move.</p>
     <div id="dispute-list"><div class="empty">Loading…</div></div>
   </section>
 
@@ -84,6 +87,18 @@
        shown here. A driver's contact details are released by their own consent
        and a carrier's payment, and an operator browsing them would undo that.</p>
     <div id="driver-list"><div class="empty">Loading…</div></div>
+  </section>
+
+  <!-- ═══════════════════ JOBS ═══════════════════ -->
+  <section class="panel" id="panel-jobs">
+    <h2 class="qh">Offers from companies <span class="qn" id="n-jobs"></span></h2>
+    <p class="hint">Jobs companies posted themselves, and the drivers who pressed
+       “I'm interested”. The score is how well the driver fits, out of 10.</p>
+    <div id="job-list"><div class="empty">Loading…</div></div>
+
+    <h2 class="qh">Hires <span class="qn" id="n-hires"></span></h2>
+    <p class="hint">Marked by the company. Drivers are shown by city and number.</p>
+    <div id="hire-list"><div class="empty">Loading…</div></div>
   </section>
 
   <!-- ═══════════════════ COMPLIANCE ═══════════════════ -->
@@ -110,6 +125,8 @@
     <div id="audit-list"><div class="empty">Loading…</div></div>
   </section>
 
+  <section class="panel" id="panel-settings"></section>
+
 </main>
 
 <div class="wrap" id="denied" hidden style="max-width:560px">
@@ -123,7 +140,8 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="../js/config.js?v=16"></script>
-<script src="js/app.js?v=22"></script>
-<script src="js/admin.js?v=18"></script>
+<script src="js/app.js?v=23"></script>
+<script src="js/settings.js?v=3"></script>
+<script src="js/admin.js?v=19"></script>
 </body>
 </html>

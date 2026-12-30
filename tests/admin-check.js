@@ -94,7 +94,21 @@ const ADMIN_DATA = {
       created_at: '2026-12-21T09:00:00Z', resolution: null, credits_refunded: 0,
       carrier_id: 'cccccccc-0000-0000-0000-000000000003',
       carrier_name: 'PREMIER TRUCKING GROUP LLC', usdot: 777001, carrier_credits: 40,
-      driver_label: 'Marcus Webb', paid_credits: 60, unlocked_at: '2026-12-14T09:00:00Z' }],
+      driver_label: 'Marcus Webb', paid_credits: 60, unlocked_at: '2026-12-14T09:00:00Z', by_driver: false, carrier_phone: null },
+      { id: 'pppppppp-0000-0000-0000-000000000002', status: 'open',
+      reason: 'nobody_called', detail: 'No missed calls, no texts.',
+      created_at: '2026-12-22T09:00:00Z', resolution: null, credits_refunded: 0,
+      carrier_id: 'cccccccc-0000-0000-0000-000000000004',
+      carrier_name: 'SLOW TO CONFIRM INC', usdot: 777003, carrier_credits: 10,
+      driver_label: 'eeeeeeee', paid_credits: 60, unlocked_at: '2026-12-20T09:00:00Z', by_driver: true, carrier_phone: '555-555-0177' }],
+    admin_jobs: { offers: [{ id: 'o1', title: 'Reefer OTR, home weekly', is_open: true, created_at: '2026-12-20T09:00:00Z', pay: '$0.65/mi', route: 'OTR',
+        equipment: 'Reefer', details: 'New trucks, paid orientation.', category: 'Company driver', company: 'PREMIER TRUCKING GROUP LLC', usdot: 777001, verified: true, asked: 1,
+        interested: [{ driver: 'dddddddd', at: '2026-12-21T09:00:00Z', place: 'Dallas, TX', fit: '9' }, { driver: 'eeeeeeee', at: '2026-12-21T11:00:00Z', place: 'Columbus, OH', fit: '7' }] },
+      { id: 'o2', title: 'Local dry van', is_open: false, created_at: '2026-12-01T09:00:00Z', pay: null, route: 'Local', equipment: 'Dry Van', details: null,
+        category: 'Local', company: 'SLOW TO CONFIRM INC', usdot: 777003, verified: false, asked: 0, interested: [] }],
+      hires: [{ id: 'u1', hired_at: '2026-12-22T09:00:00Z', unlocked_at: '2026-12-18T09:00:00Z', credits_spent: 60, company: 'PREMIER TRUCKING GROUP LLC', usdot: 777001,
+        driver: 'ffffffff', place: 'Reno, NV', category: 'Company driver', disputed: false, offer: 'Reefer OTR, home weekly' }] },
+    my_settings: [{ user_id: 'u', login_email: 'boss@us-unitedservices.com', alert_email: null, sends_to: 'boss@us-unitedservices.com', email_alerts: true }],
     admin_carriers: [{ id: 'cccccccc-0000-0000-0000-000000000003', usdot: 777001,
       mc_number: '1234567', legal_name: 'PREMIER TRUCKING GROUP LLC', dba_name: 'Premier',
       contact_name: 'Sean', contact_email: 'sean@premier.com', contact_phone: '614-555-0100',
@@ -188,9 +202,10 @@ const ADMIN_DATA = {
     r.push({ ok: /60 credits at stake/.test(dq), msg: 'dispute shows what was paid' });
     r.push({ ok: /balance now 40/.test(dq), msg: 'and the carrier current balance' });
     r.push({ ok: /No Response/i.test(dq), msg: 'the reason is spelled out' });
-    r.push({ ok: await page.locator('[data-dispute][data-ok="1"]').count() === 1 &&
-                 await page.locator('[data-dispute][data-ok="0"]').count() === 1,
-             msg: 'both refund and reject are offered' });
+const acts = await page.locator('#dispute-list .qrow').evaluateAll(l => l.map(n => [...n.querySelectorAll('button')].map(b => b.textContent).join('|')));
+    r.push({ ok: acts[0] === 'Refund 60|Reject', msg: 'both refund and reject are offered' });
+    r.push({ ok: acts[1] === 'Put driver back on the board|They did call, keep the hold' && /raised by the driver/.test(dq) && /555-555-0177/.test(dq),
+             msg: 'a driver who was never called is a different decision, with the number to ring' });
 
     // flagged legacy tags
     const warn = await page.locator('#flagged').innerText();
@@ -236,6 +251,15 @@ const ADMIN_DATA = {
        Offers and inbound leads are managed on /admin now. What this tab owes
        the operator is the one thing that screen does not do: surface rows
        carrying a tag a job ad may not lawfully use. */
+    await page.click('.tab[data-panel="jobs"]');
+    await page.waitForSelector('#job-list .qrow');
+    const jq = await page.innerText('#panel-jobs');
+    r.push({ ok: /Reefer OTR[\s\S]*Interested\s*2/.test(jq) && /Dallas, TX · 9 of 10/.test(jq), msg: 'job offers show who is interested and how well they fit' });
+    r.push({ ok: /Reno, NV/.test(jq) && /company not verified/.test(jq), msg: 'hires are listed, and an unverified company is marked' });
+    await page.click('.tab[data-panel="settings"]');
+    await page.waitForFunction(() => /boss@/.test(document.querySelector('#s-to').innerText));
+    r.push({ ok: !await page.locator('#s-gone').count() && /something is waiting/.test(await page.innerText('#panel-settings')), msg: 'the operator chooses their own alerts, and cannot delete the account by mistake' });
+
     await page.click('.tab[data-panel="board"]');
     await page.waitForTimeout(500);
     const board = await page.locator('#panel-board').innerText();

@@ -1,5 +1,5 @@
-/* United Services marketplace — the Settings tab, the same for drivers and
- * carriers: alerts on or off, on the phone and by email, and the password.
+/* United Services marketplace — the Settings tab: alerts on or off, on the
+ * phone and by email, the password, and deleting the account.
  *
  * The page never decides what is allowed. Alert addresses are confirmed with a
  * code the server mints, and the password change is made by Supabase. */
@@ -11,7 +11,14 @@
     driver: ['Email me when a carrier asks for my CDL details or writes to me',
       'Only if you have been away and would miss it. When a carrier pays for your contact details, we always tell you.'],
     carrier: ['Email me when a driver answers, writes, or fits a saved search',
-      'We always ask whether you reached a driver you paid for, because your answer keeps other carriers away from them.']
+      'We always ask whether you reached a driver you paid for, because your answer keeps other carriers away from them.'],
+    admin: ['Email me when something is waiting for me',
+      'Credit orders, calls for help and disputes. With this off, only your phone tells you, if you turn that on below.']
+  };
+
+  var GONE = {
+    driver: 'Your profile, licence details and messages are removed at once, and companies can no longer see your phone or email here.',
+    carrier: 'Your company profile, offers and messages are removed at once. We keep only the record of what was paid.'
   };
 
   function html(role) {
@@ -73,7 +80,23 @@
           '<div class="btn-row"><button class="b" id="s-pass-go" type="submit">Change password</button></div>' +
           '<p class="hint">Forgot it? Sign out, then choose “Forgot your password?” on the sign-in page.</p>' +
         '</form>' +
-      '</div>';
+      '</div>' +
+
+      // An operator is removed in the database, not by a button.
+      (role === 'admin' ? '' :
+      '<div class="card">' +
+        '<h2>Delete my account</h2>' +
+        '<p class="lede">' + GONE[role] + '</p>' +
+        '<form id="f-gone" hidden novalidate>' +
+          '<label class="field"><span>Your password</span>' +
+            '<input type="password" id="s-gone-pass" autocomplete="current-password"></label>' +
+          '<label class="check box"><input type="checkbox" id="s-gone-sure"><span id="s-gone-say">I understand this cannot be undone</span></label>' +
+          '<div class="btn-row"><button class="b danger" id="s-gone-go" type="submit">Delete for good</button>' +
+            '<button class="b ghost" id="s-gone-no" type="button">Keep my account</button></div>' +
+        '</form>' +
+        '<div id="s-gone-msg" role="status"></div>' +
+        '<div class="btn-row" id="s-gone-row"><button class="b ghost" id="s-gone" type="button">Delete my account</button></div>' +
+      '</div>');
   }
 
   function mail(step) {           // 'show' | 'ask' | 'code'
@@ -159,6 +182,47 @@
       .then(function () { A.busy(btn, false); paint(); });
   }
 
+  // Signing in again is the check: an unlocked phone is not enough.
+  function prove(pass) {
+    return sb.auth.signInWithPassword({ email: now.login_email, password: pass }).then(function (r) {
+      if (!r.error) return;
+      throw r.error.code === 'invalid_credentials' || /invalid login/i.test(r.error.message)
+        ? new Error('Your current password is not right.') : r.error;
+    });
+  }
+
+  function goneAsk(on) {
+    A.one('#f-gone').hidden = !on;
+    A.one('#s-gone-row').hidden = on;
+    A.one('#f-gone').reset();
+    A.say('#s-gone-msg', '');
+    if (!on) return;
+    A.one('#s-gone-pass').focus();
+    if (A.profile.role !== 'carrier') return;
+    // Paid credits go with the account, so the box they tick says how many.
+    sb.from('carriers').select('credits').limit(1).then(function (r) {
+      var n = r.data && r.data[0] && r.data[0].credits;
+      if (n) A.one('#s-gone-say').textContent = 'I understand this cannot be undone, and I give up my ' + n + ' credits';
+    });
+  }
+
+  function gone(e) {
+    e.preventDefault();
+    var btn = A.one('#s-gone-go'), pass = A.one('#s-gone-pass').value;
+    if (!pass) { A.say('#s-gone-msg', 'Enter your password.', 'warn'); return; }
+    if (!A.one('#s-gone-sure').checked) { A.say('#s-gone-msg', 'Tick the box to say you are sure.', 'warn'); return; }
+    A.busy(btn, true);
+    A.say('#s-gone-msg', '');
+    prove(pass).then(function () {
+      return A.unpush().catch(function () {});
+    }).then(function () {
+      return A.rpc('delete_my_account', { p_lose_credits: /credits/.test(A.one('#s-gone-say').textContent) });
+    }).then(function () {
+      var out = function () { location.replace('login.html?deleted=1'); };
+      return sb.auth.signOut({ scope: 'local' }).then(out, out);
+    }).catch(function (err) { A.busy(btn, false); A.say('#s-gone-msg', A.clean(err), 'bad'); });
+  }
+
   function password(e) {
     e.preventDefault();
     var btn = A.one('#s-pass-go'), old = A.one('#s-old').value, a = A.one('#s-new').value, b = A.one('#s-new2').value;
@@ -169,12 +233,7 @@
     if (bad) { A.say('#s-pass-msg', bad, 'warn'); return; }
     A.busy(btn, true);
     A.say('#s-pass-msg', '');
-    // Signing in again is the check: an unlocked phone is not enough to change it.
-    sb.auth.signInWithPassword({ email: now.login_email, password: old }).then(function (r) {
-      if (r.error) {
-        throw r.error.code === 'invalid_credentials' || /invalid login/i.test(r.error.message)
-          ? new Error('Your current password is not right.') : r.error;
-      }
+    prove(old).then(function () {
       return sb.auth.updateUser({ password: a, current_password: old });
     }).then(function (r) {
       if (r.error) throw r.error;
@@ -252,7 +311,7 @@
       .then(function () { A.busy(btn, false); return device(); });
   }
 
-  // Called by both portals before A.tabs(), so #settings opens on it directly.
+  // Called by every portal before A.tabs(), so #settings opens on it directly.
   A.settings = function (role) {
     A.one('#panel-settings').innerHTML = html(role);
     A.one('#s-alerts').addEventListener('change', alerts);
@@ -271,6 +330,11 @@
     A.one('#f-mail').addEventListener('submit', sendCode);
     A.one('#f-mailcode').addEventListener('submit', confirmCode);
     A.one('#f-pass').addEventListener('submit', password);
+    if (role !== 'admin') {
+      A.one('#s-gone').addEventListener('click', function () { goneAsk(true); });
+      A.one('#s-gone-no').addEventListener('click', function () { goneAsk(false); });
+      A.one('#f-gone').addEventListener('submit', gone);
+    }
 
     document.addEventListener('usr:tab', function (e) {
       if (e.detail === 'settings') device();

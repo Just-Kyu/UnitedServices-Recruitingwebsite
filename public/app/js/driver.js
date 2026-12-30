@@ -13,9 +13,7 @@
                    'Tanker', 'Car Hauler'];
   var ROUTES    = ['OTR', 'Regional', 'Local', 'Dedicated'];
   var ENDORSE   = ['Hazmat'];
-  // The date on /terms, with a number after it for a second change that day.
-  // driver_search shows a name only from '2026-12-28.2' on.
-  var TERMS     = '2026-12-28.2';
+  var TERMS     = A.TERMS;
 
   var me = null;      // driver_profiles row
   var labels = {};     // category -> its name
@@ -297,10 +295,12 @@
   function next() {
     var gaps = missing(), wait = asks.filter(function (r) { return r.status === 'pending'; })[0];
     var hired = reached.filter(function (u) { return u.outcome === 'hired'; })[0], c = chats.filter(function (x) { return x.unread; })[0];
+    var quiet = reached.filter(waiting).map(function (u) { var x = chats.filter(function (y) { return y.id === u.id; })[0] || {}; return { name: x.name || 'the company', at: u.unlocked_at, wrote: x.last && !x.mine }; }).filter(function (x) { return !x.wrote; })[0];
     var good = offers.filter(function (o) { return !o.interested && o.fit && o.fit.score >= GOOD; })[0];
     return wait ? { icon: 'requests', title: wait.carrier_name + ' is asking for your CDL', text: 'You decide. Nothing is shared until you say yes.', label: 'Answer', go: 'requests' }
       : hired && onBoard() ? { icon: 'start', title: 'Congratulations on the new job', text: 'A company marked you as hired. Take your profile off the board so others stop asking.', label: 'Open profile', go: 'profile' }
       : c ? { icon: 'chat', title: c.name + ' wrote to you', text: c.last, label: 'Read it', go: 'chat' }
+      : quiet ? { icon: 'phone', title: 'Did ' + quiet.name + ' call you?', text: 'They got your number ' + A.ago(quiet.at) + '. If nobody called, tell us and we will ask them.', label: 'Answer', go: 'profile' }
       : gaps.length ? { icon: 'profile', title: 'Finish your profile', text: 'Still needed: ' + gaps.join(', ') + '.', label: 'Continue', go: 'profile' }
       : !hasCdl ? { icon: 'cdl', title: 'Add your licence details', text: 'Stored encrypted. Without them you cannot say yes to a company.', label: 'Add my CDL', go: 'cdl' }
       : !onBoard() ? { icon: 'find', title: 'Publish your profile', text: 'Companies cannot find you until you do.', label: 'Open profile', go: 'profile' }
@@ -395,26 +395,56 @@
         'Carriers cannot see you yet.</div>';
       return;
     }
-    sb.from('contact_unlocks').select('id, unlocked_at, status, outcome, hired_at')
+    sb.from('contact_unlocks').select('id, unlocked_at, status, outcome, hired_at, released_at, driver_disputed_at')
       .eq('driver_id', me.id)
       .order('unlocked_at', { ascending: false }).limit(20)
       .then(function (r) {
         reached = r.data || [];
         start();
         var h = reached.filter(function (u) { return u.outcome === 'hired'; })[0];
-        var u = reached.filter(function (u) { return u.status === 'active'; })[0];
+        var live = reached.filter(holding);
         host.innerHTML = h
           ? '<div class="note ok"><b>A company marked you as hired.</b> If that is right, press Unpublish at the ' +
             'bottom of this page so other companies stop asking. You can publish again any time.</div>'
-          : u
-          ? '<div class="note ok"><b>A carrier has paid to reach you.</b> ' +
-            'They got your number ' + A.ago(u.unlocked_at) + ' and should be calling. ' +
-            'While that is live you are marked “in contact”, so other carriers hold off. ' +
-            'If nobody calls, it is released automatically and you go back on the board.</div>'
+          : live.length
+          ? live.map(called).join('')
           : '<div class="note ok"><b>You are on the board.</b> ' +
             'Carriers can see your first name, experience and equipment — not your phone, email or CDL.</div>';
       });
   }
+
+  function holding(u) { return !u.released_at && !u.outcome && (u.status === 'active' || u.status === 'confirmed'); }
+  function waiting(u) { return holding(u) && !u.driver_disputed_at && Date.now() - new Date(u.unlocked_at) > 864e5; }
+
+  // Somebody paid for the number. A day later the driver can say it was for
+  // nothing: that goes to a person here, and does not free them by itself.
+  function called(u) {
+    var c = chats.filter(function (x) { return x.id === u.id; })[0];
+    return '<div class="note ok"><b>' + A.esc(c ? c.name : 'A company') + ' paid to reach you.</b> ' +
+      'They got your number ' + A.ago(u.unlocked_at) + ' and should be calling. ' +
+      'Until then you are marked “in contact”, so other companies hold off.' +
+      (u.driver_disputed_at
+        ? '<p>You told us nobody called. Expect a response in 1-2 work days while we check with the company.</p>'
+        : waiting(u)
+        ? '<div class="btn-row"><button class="b ghost sm" type="button" data-nocall="' + A.esc(u.id) + '">Nobody called me</button></div>'
+        : '') + '</div>';
+  }
+
+  A.one('#status-strip').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-nocall]');
+    if (!b) return;
+    A.ask({ title: 'Nobody called you?', yes: 'Tell support', note: 'Anything we should know? (optional)',
+      text: ['Check your missed calls, voicemail and texts first. We will ask the company what happened, then put you back on the board if they did not try.'] })
+    .then(function (yes) {
+      if (yes === false) return null;
+      A.busy(b, true);
+      return A.rpc('dispute_contact', { p_unlock: b.dataset.nocall, p_reason: yes }).then(function () {
+        A.nudge();
+        A.toast('Sent. Expect a response in 1-2 work days.');
+        strip();
+      });
+    }).catch(function (err) { A.busy(b, false); A.toast(A.clean(err), true); });
+  });
 
   /* ── CDL ────────────────────────────────────────────────────── */
 
@@ -611,7 +641,7 @@
       return Promise.all([loadCdl().then(requests), loadOffers(), A.chat.load(),
         A.rpc('my_views').then(function (v) { views = v || {}; })]);
     }).then(function () {
-      start();
+      strip();      // again: only now are the companies' names here
       // Carriers only see drivers active in the last 60 days, so opening the
       // portal counts as being active.
       if (me) A.rpc('touch_last_active').catch(function () {});

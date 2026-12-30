@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="../styles.css?v=15">
-<link rel="stylesheet" href="app.css?v=28">
+<link rel="stylesheet" href="app.css?v=29">
 </head>
 <body class="app" data-band="ink">
 
@@ -109,7 +109,7 @@
 <!-- First: the auth client in config.js reads a link's #fragment, then clears it. -->
 <script>window.USR_HASH = location.hash;</script>
 <script src="../js/config.js?v=15"></script>
-<script src="js/app.js?v=22"></script>
+<script src="js/app.js?v=23"></script>
 <script>
 (function () {
   'use strict';
@@ -398,6 +398,8 @@
     A.say('#a-msg', 'That link has expired or was already used. Sign in, and we will send a new code ' +
                     'if you need one.', 'warn');
   }
+
+  if (q.get('deleted')) A.say('#a-msg', 'Your account has been deleted.', 'ok');
 
   sb.auth.getSession().then(function (r) {
     var s = r.data && r.data.session;

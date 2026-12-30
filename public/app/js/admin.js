@@ -193,21 +193,24 @@
           '<div class="qmain">' +
             '<div class="qtitle">' + A.esc(d.carrier_name) +
               '<span class="tag">USDOT ' + d.usdot + '</span>' +
-              '<span class="tag warn">' + d.paid_credits + ' credits at stake</span></div>' +
+              (d.by_driver ? '<span class="tag warn">raised by the driver</span></div>'
+                : '<span class="tag warn">' + d.paid_credits + ' credits at stake</span></div>') +
             '<div class="qmeta">' +
               ['driver ' + A.esc(d.driver_label),
                'unlocked ' + A.ago(d.unlocked_at),
                'raised ' + A.ago(d.created_at),
-               'balance now ' + d.carrier_credits
-              ].join(' · ') +
+               d.by_driver ? '' : 'balance now ' + d.carrier_credits,
+               d.carrier_phone && ('company phone ' + A.esc(d.carrier_phone))
+              ].filter(Boolean).join(' · ') +
             '</div>' +
             '<div class="qbody"><b>' + A.esc(A.title(d.reason.replace(/_/g, ' '))) + '</b>' +
               (d.detail ? ' — ' + A.esc(d.detail) : '') + '</div>' +
           '</div>' +
-          noteRow(id, 'Why are you deciding it this way?',
-            '<button class="b" data-dispute="' + d.id + '" data-ok="1" data-id="' + id + '">Refund ' +
-              d.paid_credits + '</button>' +
-            '<button class="b ghost" data-dispute="' + d.id + '" data-ok="0" data-id="' + id + '">Reject</button>') +
+          noteRow(id, d.by_driver ? 'What did the company say?' : 'Why are you deciding it this way?',
+            '<button class="b" data-dispute="' + d.id + '" data-ok="1" data-id="' + id + '">' +
+              (d.by_driver ? 'Put driver back on the board' : 'Refund ' + d.paid_credits) + '</button>' +
+            '<button class="b ghost" data-dispute="' + d.id + '" data-ok="0" data-id="' + id + '">' +
+              (d.by_driver ? 'They did call, keep the hold' : 'Reject') + '</button>') +
         '</div>';
       }).join('') : '<div class="empty">No open disputes.</div>';
 
@@ -354,6 +357,38 @@
     });
   }
 
+  /* ── jobs, interest, hires ─────────────────────────────────── */
+
+  function jobs() {
+    return A.rpc('admin_jobs').then(function (j) {
+      var l = (j && j.offers) || [], h = (j && j.hires) || [], open = l.filter(function (o) { return o.is_open; }).length;
+      A.one('#n-jobs').textContent = open ? open + ' open' : '';
+      A.one('#n-hires').textContent = h.length || '';
+      A.one('#job-list').innerHTML = l.length ? l.map(function (o) {
+        return '<div class="qrow"><div class="qmain">' +
+          '<div class="qtitle">' + A.esc(o.title) +
+            '<span class="tag' + (o.is_open ? ' ok' : '') + '">' + (o.is_open ? 'open' : 'closed') + '</span>' +
+            (o.verified ? '' : '<span class="tag warn">company not verified</span>') + '</div>' +
+          '<div class="qmeta">' + [A.esc(o.company), 'USDOT ' + o.usdot, A.esc(o.category), A.esc(o.equipment), A.esc(o.route), A.esc(o.pay),
+            'posted ' + A.ago(o.created_at)].filter(Boolean).join(' · ') + '</div>' +
+          '<div class="qcall"><span>Interested</span><b>' + o.interested.length + '</b><span>CDL requests</span><b>' + o.asked + '</b></div>' +
+          (o.details ? '<div class="qbody">' + A.esc(o.details) + '</div>' : '') +
+          (o.interested.length ? '<div class="chips">' + o.interested.map(function (i) {
+            return '<span class="chip">' + A.esc([i.place || 'no location', i.fit + ' of 10', i.driver, A.ago(i.at)].join(' · ')) + '</span>';
+          }).join('') + '</div>' : '') +
+        '</div></div>';
+      }).join('') : '<div class="empty">No company has posted a job yet.</div>';
+      A.one('#hire-list').innerHTML = h.length ? h.map(function (u) {
+        return '<div class="qrow"><div class="qmain">' +
+          '<div class="qtitle">' + A.esc(u.company) + '<span class="tag">USDOT ' + u.usdot + '</span>' +
+            (u.disputed ? '<span class="tag warn">driver said nobody called</span>' : '') + '</div>' +
+          '<div class="qmeta">' + ['hired ' + A.ago(u.hired_at), 'driver ' + A.esc(u.driver), A.esc(u.place || 'account deleted'),
+            A.esc(u.category), u.offer && ('for “' + A.esc(u.offer) + '”'), u.credits_spent + ' credits'].filter(Boolean).join(' · ') + '</div>' +
+        '</div></div>';
+      }).join('') : '<div class="empty">No hires yet.</div>';
+    });
+  }
+
   /* ── board: offers + inbound leads ─────────────────────────── */
 
   // Mirrors the trigger in admin-rebuild.sql so the operator is told before
@@ -426,7 +461,7 @@
             }).join('')
           : '';
         return '<div class="arow">' +
-          '<time>' + A.esc(A.date(a.at)) + '</time>' +
+          '<time>' + A.esc(A.date(String(a.at).slice(0, 10))) + '</time>' +
           '<b>' + A.esc(a.action.replace(/_/g, ' ')) + '</b>' +
           '<i>' + A.esc(a.actor_email || 'system') + '</i>' +
           (det ? '<div class="chips">' + det + '</div>' : '') +
@@ -444,6 +479,7 @@
   var LOAD = {
     carriers: function () { return carriers(null); },
     drivers:  function () { return drivers(null); },
+    jobs:     jobs,
     board:    offers,
     audit:    audit
   };
@@ -468,6 +504,7 @@
 
     A.one('#portal').hidden = false;
     A.bar();
+    A.settings('admin');
     A.tabs();
 
     A.one('#f-carriers').addEventListener('submit', function (e) {

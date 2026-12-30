@@ -64,14 +64,14 @@ returns table (
 )
 language sql stable security definer set search_path = public as $$
   select
-    (select count(*) from public.carriers where status <> 'verified' and not is_blocked)::int,
+    (select count(*) from public.carriers where status <> 'verified' and not is_blocked and closed_at is null)::int,
     (select count(*) from public.support_tickets where status = 'open')::int,
     (select count(*) from public.disputes where status = 'open')::int,
-    (select count(*) from public.carriers)::int,
-    (select count(*) from public.carriers where status = 'verified')::int,
+    (select count(*) from public.carriers where closed_at is null)::int,
+    (select count(*) from public.carriers where status = 'verified' and closed_at is null)::int,
     (select count(*) from public.carriers where is_blocked)::int,
-    (select count(*) from public.driver_profiles)::int,
-    (select count(*) from public.driver_profiles where last_active_at > now() - interval '7 days')::int,
+    (select count(*) from public.driver_profiles where user_id is not null)::int,
+    (select count(*) from public.driver_profiles where user_id is not null and last_active_at > now() - interval '7 days')::int,
     (select coalesce(sum(credits), 0) from public.carriers)::int,
     (select coalesce(sum(cp.price_cents), 0)
        from public.credit_ledger l
@@ -118,7 +118,7 @@ language sql stable security definer set search_path = public as $$
         from public.carrier_verifications
        where carrier_id = c.id order by created_at desc limit 1
     ) v on true
-   where public.is_admin() and c.status <> 'verified' and not c.is_blocked
+   where public.is_admin() and c.status <> 'verified' and not c.is_blocked and c.closed_at is null
    order by exists (select 1 from public.support_tickets t
                      where t.usdot = c.usdot and t.kind = 'verify_help' and t.status = 'open') desc,
             c.created_at desc;
@@ -171,7 +171,7 @@ language sql stable security definer set search_path = public as $$
          p.credits, t.amount_cents
     from public.support_tickets t
     left join public.credit_packs p on p.id = t.pack_id
-    left join public.carriers c on c.usdot = t.usdot
+    left join public.carriers c on c.usdot = t.usdot and c.closed_at is null
     left join public.fmcsa_census f on f.usdot = t.usdot
    where public.is_admin() and (p_status is null or t.status = p_status)
    order by t.created_at desc
@@ -227,19 +227,23 @@ end $$;
 
 -- Disputes carry what was paid, so the operator decides with the number in
 -- front of them rather than looking it up.
+drop function if exists public.admin_disputes(text);   -- it returns one more column than it used to
 create or replace function public.admin_disputes(p_status text default 'open')
 returns table (
   id uuid, status text, reason text, detail text, created_at timestamptz,
   resolution text, credits_refunded int,
   carrier_id uuid, carrier_name text, usdot bigint, carrier_credits int,
-  driver_label text, paid_credits int, unlocked_at timestamptz
+  driver_label text, paid_credits int, unlocked_at timestamptz,
+  by_driver boolean, carrier_phone text
 )
 language sql stable security definer set search_path = public as $$
   select d.id, d.status, d.reason, d.detail, d.created_at,
          d.resolution, d.credits_refunded,
          c.id, c.legal_name, c.usdot, c.credits,
          coalesce(dp.full_name, left(dp.id::text, 8)),
-         u.credits_spent, u.unlocked_at
+         u.credits_spent, u.unlocked_at,
+         d.reason = 'nobody_called',
+         coalesce(c.contact_phone, (select f.phone from public.fmcsa_census f where f.usdot = c.usdot))
     from public.disputes d
     join public.contact_unlocks u  on u.id = d.unlock_id
     join public.carriers c         on c.id = u.carrier_id
@@ -252,6 +256,9 @@ $$;
 -- Approving gives the credits back; rejecting does not. Either way the
 -- carrier keeps the contact details they already saw -- that cannot be
 -- un-shown, and pretending otherwise would be theatre.
+--
+-- A driver's "nobody called me" is the other kind. No credits move: approving puts
+-- the driver back on the board, rejecting leaves the hold as it is.
 alter table public.contact_unlocks
   add column if not exists refunded_at timestamptz;
 
@@ -272,11 +279,14 @@ begin
    where d.id = p_dispute and d.status = 'open'
      for update;
   if not found then raise exception 'dispute not found or already decided'; end if;
-  if p_approve and v_d.refunded_at is not null then
+  if p_approve and v_d.refunded_at is not null and v_d.reason <> 'nobody_called' then
     raise exception 'this unlock was already refunded';
   end if;
 
-  if p_approve then
+  if p_approve and v_d.reason = 'nobody_called' then
+    update public.contact_unlocks set released_at = coalesce(released_at, now()), status = 'released'
+     where id = v_d.unlock_id;
+  elsif p_approve then
     v_give := v_d.credits_spent;
     -- Marked on the unlock itself, because that is what the self-serve refund
     -- checks. Without it the carrier could claim the same credits a second time.
@@ -288,9 +298,8 @@ begin
     insert into public.credit_ledger
       (carrier_id, delta, balance_after, reason, unlock_id)
     values (v_d.carrier_id, v_give, v_bal, 'refund', v_d.unlock_id);
-  else
-    select credits into v_bal from public.carriers where id = v_d.carrier_id;
   end if;
+  select credits into v_bal from public.carriers where id = v_d.carrier_id;
 
   update public.disputes
      set status = case when p_approve then 'resolved' else 'rejected' end,
@@ -316,7 +325,7 @@ returns table (
 language sql stable security definer set search_path = public as $$
   select c.id, c.usdot, c.mc_number, c.legal_name, c.dba_name,
          c.contact_name, c.contact_email, c.contact_phone,
-         c.city, c.state, c.status::text, c.is_blocked, c.block_reason,
+         c.city, c.state, case when c.closed_at is null then c.status::text else 'closed' end, c.is_blocked, c.block_reason,
          c.credits, c.created_at, c.verified_at, c.review_notes, c.verified_method,
          coalesce((select -sum(l.delta) from public.credit_ledger l
                     where l.carrier_id = c.id and l.delta < 0), 0)::int,
@@ -403,13 +412,45 @@ language sql stable security definer set search_path = public as $$
            where r.driver_id = d.id and r.status = 'pending')::int,
          (select count(*) from public.contact_unlocks u where u.driver_id = d.id)::int
     from public.driver_profiles d
-   where public.is_admin()
+   where public.is_admin() and d.user_id is not null
      and (p_q is null or btrim(p_q) = ''
           or d.city  ilike '%' || btrim(p_q) || '%'
           or d.state ilike '%' || btrim(p_q) || '%'
           or d.id::text = btrim(p_q))
    order by d.last_active_at desc
    limit 200;
+$$;
+
+-- The jobs companies posted here, who said they are interested, and who was
+-- hired. Drivers by city and number, as on the Drivers tab: never by name.
+create or replace function public.admin_jobs() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when public.is_admin() then jsonb_build_object(
+    'offers', (select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc), '[]') from (
+      select o.id, o.title, o.is_open, o.created_at, o.pay, o.route, o.equipment, o.details,
+             p.label as category, c.legal_name as company, c.usdot, c.status = 'verified' as verified,
+             (select count(*)::int from public.cdl_requests r where r.offer_id = o.id) as asked,
+             (select coalesce(jsonb_agg(jsonb_build_object('driver', left(d.id::text, 8), 'at', i.created_at,
+                       'place', concat_ws(', ', d.city, d.state), 'fit', public.offer_fit(d, o)->>'score') order by i.created_at desc), '[]')
+                from public.offer_interest i join public.driver_profiles d on d.id = i.driver_id
+               where i.offer_id = o.id) as interested
+        from public.carrier_offers o
+        join public.carriers c on c.id = o.carrier_id
+        left join public.price_table p on p.category = o.category
+       order by o.created_at desc limit 200) x),
+    'hires', (select coalesce(jsonb_agg(to_jsonb(h) order by h.hired_at desc), '[]') from (
+      select u.id, u.hired_at, u.unlocked_at, u.credits_spent, c.legal_name as company, c.usdot,
+             left(d.id::text, 8) as driver, nullif(concat_ws(', ', d.city, d.state), '') as place,
+             p.label as category, u.driver_disputed_at is not null as disputed,
+             (select o.title from public.cdl_requests r join public.carrier_offers o on o.id = r.offer_id
+               where r.carrier_id = u.carrier_id and r.driver_id = u.driver_id
+               order by r.requested_at desc limit 1) as offer
+        from public.contact_unlocks u
+        join public.carriers c on c.id = u.carrier_id
+        join public.driver_profiles d on d.id = u.driver_id
+        left join public.price_table p on p.category = u.category
+       where u.outcome = 'hired'
+       order by u.hired_at desc limit 200) h)) end;
 $$;
 
 create or replace function public.admin_audit(p_limit int default 100)
@@ -465,7 +506,7 @@ grant execute on function
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
-  public.admin_audit(int)
+  public.admin_jobs(), public.admin_audit(int)
 to authenticated;
 
 -- Every one of these re-checks is_admin() internally, but anon has no reason
@@ -479,7 +520,7 @@ revoke execute on function
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
-  public.admin_audit(int), public.reject_discriminatory_tags()
+  public.admin_jobs(), public.admin_audit(int), public.reject_discriminatory_tags()
 from public, anon;
 
 -- ===========================================================================

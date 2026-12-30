@@ -142,7 +142,7 @@ exception when duplicate_object then null; end $$;
 create table if not exists public.carriers (
   id              uuid primary key default gen_random_uuid(),
   created_at      timestamptz not null default now(),
-  usdot           bigint not null unique,          -- one account per USDOT
+  usdot           bigint not null,                 -- one open account per USDOT, below
   mc_number       text,
   legal_name      text not null,
   dba_name        text,
@@ -162,6 +162,15 @@ create table if not exists public.carriers (
   is_blocked      boolean not null default false
 );
 create index if not exists carriers_status_idx on public.carriers (status, created_at desc);
+-- Which version of /terms the company agreed to, and when, by our clock. Asked
+-- at the USDOT step, never at sign-up.
+alter table public.carriers add column if not exists terms_version     text;
+alter table public.carriers add column if not exists terms_accepted_at timestamptz;
+-- Set when the account is deleted but its payments have to stay on record. The
+-- USDOT number is then free for the company to register again.
+alter table public.carriers add column if not exists closed_at timestamptz;
+alter table public.carriers drop constraint if exists carriers_usdot_key;
+create unique index if not exists carriers_usdot_open_idx on public.carriers (usdot) where closed_at is null;
 
 -- Several recruiters can share one carrier account.
 create table if not exists public.carrier_users (
@@ -207,7 +216,7 @@ create table if not exists public.intro_claims (
 
 create table if not exists public.driver_profiles (
   id             uuid primary key default gen_random_uuid(),
-  user_id        uuid not null unique references auth.users(id) on delete cascade,
+  user_id        uuid unique references auth.users(id) on delete cascade,   -- null: deleted, emptied, kept for the payment
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
   last_active_at timestamptz not null default now(),
@@ -246,6 +255,7 @@ create index if not exists driver_profiles_category_idx on public.driver_profile
 -- Additive, for a database where the earlier version of this file already ran.
 alter table public.driver_profiles add column if not exists first_name text;
 alter table public.driver_profiles add column if not exists last_name  text;
+alter table public.driver_profiles alter column user_id drop not null;
 
 -- A driver can be in several categories. `category` stays, as the one that sets
 -- the price; the trigger below picks it, so a driver cannot.
@@ -577,6 +587,7 @@ declare
   v_live     int;
   v_today    int;
   v_verified boolean;
+  v_terms    text;
   v_id       uuid;
 begin
   if v_carrier is null then raise exception 'not a carrier'; end if;
@@ -584,10 +595,11 @@ begin
   -- Unverified carriers CAN ask. Whether to hand a stranger your licence is
   -- the driver's call, and the request screen shows them the verification
   -- state plainly. Blocked carriers cannot ask at all.
-  select c.credits, (c.status = 'verified') into v_credits, v_verified
+  select c.credits, (c.status = 'verified'), c.terms_version into v_credits, v_verified, v_terms
     from public.carriers c
    where c.id = v_carrier and not c.is_blocked;
   if not found then raise exception 'carrier not found or blocked'; end if;
+  if v_terms is null then raise exception 'agree to the Terms of use first'; end if;
 
   -- Volume ceiling. Consent already makes bulk collection impractical -- each
   -- licence needs its own human to say yes -- but a job-hungry driver is a
@@ -872,21 +884,27 @@ begin
   return n;
 end $$;
 
--- Driver's side of the honesty check. Recorded as a signal, never as the
--- trigger for release -- otherwise a driver could free themselves by lying.
+-- Driver's side of the honesty check: "nobody called me". Recorded and shown to
+-- the operator, never the trigger for release -- otherwise a driver could free
+-- themselves by lying. Once per company, and only after a fair day to call.
 create or replace function public.dispute_contact(p_unlock uuid, p_reason text) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_driver uuid;
+declare v_u public.contact_unlocks;
 begin
-  select d.id into v_driver
+  select u.* into v_u
     from public.contact_unlocks u
     join public.driver_profiles d on d.id = u.driver_id
-   where u.id = p_unlock and d.user_id = auth.uid();
+   where u.id = p_unlock and d.user_id = auth.uid()
+     for update of u;
   if not found then raise exception 'unlock not found'; end if;
+  if v_u.driver_disputed_at is not null then raise exception 'you have already told us about this company'; end if;
+  if v_u.released_at is not null then raise exception 'you are already back on the board'; end if;
+  if v_u.unlocked_at > now() - interval '24 hours' then raise exception 'give them 24 hours to call first'; end if;
 
   update public.contact_unlocks set driver_disputed_at = now() where id = p_unlock;
-  insert into public.disputes (unlock_id, raised_by, reason) values (p_unlock, auth.uid(), p_reason);
-  perform public.audit('contact_disputed', 'unlock', p_unlock, jsonb_build_object('reason', p_reason));
+  insert into public.disputes (unlock_id, raised_by, reason, detail)
+  values (p_unlock, auth.uid(), 'nobody_called', nullif(left(btrim(p_reason), 500), ''));
+  perform public.audit('contact_disputed', 'unlock', p_unlock, '{}'::jsonb);
 end $$;
 
 -- ============================================================================

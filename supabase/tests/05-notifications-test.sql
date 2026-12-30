@@ -15,6 +15,7 @@ insert into carriers (id,usdot,legal_name,city,state,contact_phone,status,credit
    'Columbus','OH','614-555-0100','verified',200),
   ('cc000000-0000-0000-0000-000000000002',777002,'UNVERIFIED HAULERS',
    'Reno','NV',null,'unverified',0);
+alter table carriers alter column terms_version set default '2026-12-28.2'; update carriers set terms_version = default;
 insert into carrier_users (carrier_id,user_id,is_owner) values
   ('cc000000-0000-0000-0000-000000000001','ca000000-0000-0000-0000-000000000001',true);
 insert into driver_profiles (id,user_id,full_name,email,phone,city,state,category,last_active_at)

@@ -21,6 +21,7 @@ insert into fmcsa_census (usdot,legal_name,email,phone,city,state,status)
 insert into carriers (id,usdot,legal_name,status,credits) values
   ('aaaaaaaa-0000-0000-0000-000000000001',111111,'CARRIER A LLC','verified',100),
   ('bbbbbbbb-0000-0000-0000-000000000002',222222,'CARRIER B LLC','verified',100);
+alter table carriers alter column terms_version set default '2026-12-28.2'; update carriers set terms_version = default;
 insert into carrier_users (carrier_id,user_id,is_owner) values
   ('aaaaaaaa-0000-0000-0000-000000000001','22222222-2222-2222-2222-222222222222',true),
   ('bbbbbbbb-0000-0000-0000-000000000002','33333333-3333-3333-3333-333333333333',true);

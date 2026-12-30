@@ -22,7 +22,7 @@ select mask_email('jerrywilliams@example.com') as masked,
 
 \echo '=== 2. register pulls the census identity, stays unverified ==='
 set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000001';
-select legal_name, city, state, has_email, masked_email, status from register_carrier(3747575);
+select legal_name, city, state, has_email, masked_email, status from register_carrier(3747575, '2026-12-28.2');
 
 \echo '=== 3. the browser cannot mint a code ==='
 do $$ begin
@@ -69,7 +69,7 @@ select status, verified_method, verified_at is not null as stamped from carriers
 
 \echo '=== 7. a second person cannot take a registered USDOT ==='
 set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000002';
-select legal_name, status, carrier_id is null as no_account_made from register_carrier(3747575);
+select legal_name, status, carrier_id is null as no_account_made from register_carrier(3747575, '2026-12-28.2');
 
 \echo '=== 8. ...and the ticket SURVIVES (a raise would roll it back) ==='
 reset role;
@@ -77,7 +77,7 @@ select kind, usdot, email, status from support_tickets where kind='duplicate_usd
 
 \echo '=== 9. no census address: register works, code minting refuses ==='
 set role authenticated; set test.uid = 'aa000000-0000-0000-0000-000000000003';
-select legal_name, has_email, masked_email is null as no_mask from register_carrier(4100200);
+select legal_name, has_email, masked_email is null as no_mask from register_carrier(4100200, '2026-12-28.2');
 reset role;
 do $$ begin
   perform issue_verification_code((select id from public.carriers where usdot=4100200));

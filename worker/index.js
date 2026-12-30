@@ -493,6 +493,19 @@ const PHONE_FIRST =
   'Neither side of this checks the site often. If you have a phone number, ' +
   'call it — do not wait for a reply here.';
 
+// What the operator is being told, as a title and a sentence.
+function opsLine(p) {
+  const who = p.company || (p.usdot ? `USDOT ${p.usdot}` : 'A company');
+  return {
+    credit_order: [`${who} wants to buy ${p.credits} credits`,
+      `They were told you will contact them. Once $${((p.cents || 0) / 100).toFixed(2)} arrives, confirm it and the credits are added.`],
+    verify_help: [`${who} needs a call to be verified`, 'They cannot get the code from the FMCSA email. They were told to expect a call in 1-2 work days.'],
+    duplicate_usdot: [`Second sign-up for ${who}`, 'Someone tried to register a USDOT number that already has an account.'],
+    no_contact: [`${who} asks for ${p.credits} credits back`, 'They say the driver never responded. This one needs your decision. They were told 1-2 work days.'],
+    nobody_called: [`A driver says ${who} never called`, 'The company paid for this driver\'s phone number. Ask them, then put the driver back on the board or keep the hold.']
+  }[p.what] || [`${who} needs support`, 'A new request is waiting.'];
+}
+
 function render(kind, p, env) {
   const who = p.carrier || 'A carrier';
   const at = p.carrier_at ? ` (${p.carrier_at})` : '';
@@ -667,6 +680,31 @@ ${SIGNOFF}`
     };
   }
 
+  // To the operator: something is waiting for a person.
+  if (kind === 'ops_ticket' || kind === 'ops_dispute') {
+    const o = opsLine(p);
+    const facts = [
+      p.company && `Company: ${p.company}`, p.usdot && `USDOT: ${p.usdot}`, p.name && `Name: ${p.name}`,
+      p.phone && `Phone: ${p.phone}`, p.email && `Email: ${p.email}`, p.place && `Driver in: ${p.place}`,
+      p.message && `\n${p.message}`, p.detail && `\nThey wrote: ${p.detail}`
+    ].filter(Boolean).join('\n');
+    return {
+      subject: o[0],
+      text:
+`${o[1]}
+
+${facts}
+
+Open it:
+${link(env, '/app/admin.html#today')}
+
+Choose which alerts you get:
+${link(env, '/app/admin.html#settings')}
+
+${SIGNOFF}`
+    };
+  }
+
   if (kind === 'contact_prompt' || kind === 'contact_prompt_last') {
     const last = kind === 'contact_prompt_last';
     return {
@@ -719,7 +757,9 @@ function brief(kind, p) {
     offer_interest: ['A driver is interested', `Someone wants your offer "${p.offer}".`, C + '#offers'],
     chat_message: ['New message', `${p.from || 'Someone'} wrote to you.`, (p.to === 'carrier' ? C : D) + '#chat'],
     marked_hired: ['Congratulations', `${who} marked you as hired.`, D + '#start'],
-    search_hit: ['New driver', `${p.count} new for "${p.search}".`, C + '#find']
+    search_hit: ['New driver', `${p.count} new for "${p.search}".`, C + '#find'],
+    ops_ticket: [...opsLine(p), '/app/admin#today'],
+    ops_dispute: [...opsLine(p), '/app/admin#today']
   }[kind];
 }
 

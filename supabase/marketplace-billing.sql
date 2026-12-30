@@ -56,6 +56,13 @@ begin
     return;
   end if;
 
+  if v_c.terms_version is null then
+    return query select v_p.id, v_p.credits, v_p.price_cents, v_p.is_starter,
+                        v_carrier, v_c.legal_name, false,
+                        'Agree to the Terms of use first.'::text;
+    return;
+  end if;
+
   if v_p.is_starter then
     select coalesce(claim_count, 0) into v_claims from public.intro_claims where usdot = v_c.usdot;
     if coalesce(v_claims, 0) >= 3 then
