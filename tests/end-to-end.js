@@ -285,8 +285,20 @@ async function mailRun() {
   console.log('\n— Offers, chat, hiring board, alerts —');
   await step('company profile is saved and previewed', async () => {
     await tab(car, 'company'); await car.fill('#c-about', 'Call us at 555-111-2222'); await car.click('#c-save'); await sees(car, '#company-msg', /phone|email|link/);
+    await car.fill('#c-home', '3005550143 call us'); await sees(car, '#f-company', /Home time[\s\S]*Leave out phone numbers/); need(!/3005550143|555-111/.test(await car.innerText('#company-preview')), 'the preview shows a number'); await car.fill('#c-home', '');
     await car.fill('#c-about', 'Family company, steady freight.'); await car.check('#c-equipment input[value="Reefer"]', { force: true }); await car.fill('#c-states', 'oh, pa'); await car.fill('#c-truck', 'Freightliner Cascadia'); await car.fill('#c-year', '2024');
     await car.click('#c-save'); await sees(car, '#company-msg', /saved/); await sees(car, '#company-preview', /steady freight[\s\S]*2024 Freightliner Cascadia[\s\S]*OH/);
+  });
+  await step('phone numbers are caught the same way on the page and in the database, on both sides', async () => {
+    const c = JSON.parse(fs.readFileSync(path.join(__dirname, 'contact-cases.json'), 'utf8')), all = c.refused.concat(c.allowed);
+    const page = await car.evaluate((l) => l.map(window.USR.contact), all), db = (await S.sql('select public.has_contact(x) as c from unnest($1::text[]) with ordinality u(x, n) order by n', [all])).map((r) => r.c);
+    const wrong = all.map((x, n) => `${x} (page ${page[n]}, database ${db[n]})`).filter((x, n) => page[n] !== n < c.refused.length || db[n] !== n < c.refused.length);
+    need(!wrong.length, wrong.join('; '));
+    await drv.goto(S.BASE + '/app/driver'); await tab(drv, 'profile'); const pay = await drv.inputValue('#p-pay'), city = await drv.inputValue('#p-city');
+    await drv.fill('#p-pay', '555 one two three 4567'); await drv.click('#p-save'); await sees(drv, '#profile-msg', /Leave out phone numbers/);
+    await drv.fill('#p-pay', pay); await drv.fill('#p-city', 'Columbus 5551234567'); await drv.click('#p-save'); await sees(drv, '#profile-msg', /name of the city/);
+    need(!/5551234567/.test(await drv.innerText('#preview')), 'the preview shows a number');
+    await drv.fill('#p-city', city); await drv.click('#p-save'); await sees(drv, '#profile-msg', /^saved/);
   });
   await step('post an offer; both drivers see it with their own score', async () => {
     await tab(car, 'offers'); await sees(car, '#offer-list', /post your first offer/); await car.click('#o-new');

@@ -1,0 +1,10 @@
+{
+  "refused": ["3005550143 call us", "Call (555) 123-4567", "555.123.4567", "+1 555-123-4567", "555 123  4567", "5551234567", "3 0 0 5 5 5 0 1 4 3",
+    "5-5-5-1-2-3-4", "30 05 55 01 43", "30055 50143", "3005 550143", "three zero zero five five five zero one four three", "threezerozero 555 0143", "3oo5550143",
+    "555_123_4567", "５５５１２３４５６７", "555 one two three 4567", "write to boss@acme.com", "boss (at) acme (dot) com", "boss at gmail", "acme-trucking.com",
+    "www.acme.us", "https://acme.co", "t.me/acme", "find us on Facebook", "WhatsApp only", "ask for @acmetrucks", "call us", "Text me today"],
+  "allowed": ["$0.75-0.85", "$0.65 to $0.72 a mile", "0.65/0.70/0.75/0.80", "0.65, 0.70, 0.75, 0.80 cpm", "$1,500-2,000 a week", "$1500 - $2000 weekly", "2500-3000 2-3 weeks out",
+    "55000-75000 a year", "$100,000-150,000", "250,000-300,000 miles a year", "driven 500,000, 2022 Freightliner", "2022-2024 trucks", "2019, 2020, 2021 and 2022 Cascadias",
+    "28%", "Home every weekend", "2 weeks out, 2 days home", "24/7 dispatch", "Volvo VNL 860", "2022 Frht", "401(k), health insurance, $5,000 sign on bonus",
+    "Family company, 40 trucks since 1998. Freight goes OH to TX, 2500 to 3000 miles a week.", "One or two weeks out", "No calls at night", "Peterbilt 579, Kenworth T680", "10 hours off, 34 hour reset", "65 mph, 70 mph on cruise", "Columbus", "St. Louis"]
+}

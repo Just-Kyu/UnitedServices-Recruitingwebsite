@@ -133,10 +133,10 @@
     // Turned over, the preview stays turned over while the form changes.
     var back = !!A.one('#preview .turned');
     A.one('#preview').innerHTML = '<div class="dcard">' +
-      A.driverCard(Object.assign(collect(), {
+      A.driverCard(Object.assign(A.free(collect()), {
         last_active_at: new Date().toISOString(),
         // One letter, as driver_search sends it to carriers.
-        last_name: last ? last.charAt(0).toUpperCase() + '.' : ''
+        last_name: /^[^0-9@:\/]/.test(last) ? last.charAt(0).toUpperCase() + '.' : ''
       }), labels) + '</div>';
     if (back) A.one('#preview .lic').classList.add('turned');
     A.all('#preview .face').forEach(function (f, i) { f.inert = back ? i === 0 : i === 1; });
@@ -207,6 +207,8 @@
     if (e.target.name === 'pa') avail(e.target.value);
     live();
   });
+  var badProfile = A.watch({ '#p-first': 'Letters only, as on your CDL.', '#p-last': 'Letters only, as on your CDL.', '#p-city': 'Only the name of the city.',
+    '#p-pay': 'Leave out phone numbers, emails and links. Companies get your number only after you say yes to them.' }, ['#p-first', '#p-last', '#p-city']);
   A.one('#f-profile').addEventListener('input', live);
   // 14 months is a fair thing to type. Show it as 1 year 2 months.
   A.one('#p-exp-m').addEventListener('blur', function () {
@@ -219,7 +221,8 @@
 
   A.one('#f-profile').addEventListener('submit', function (e) {
     e.preventDefault();
-    var btn = A.one('#p-save');
+    var btn = A.one('#p-save'), bad = badProfile();
+    if (bad) { A.say('#profile-msg', bad.why, 'warn'); bad.el.focus(); return; }
     A.busy(btn, true, 'Saving');
     A.say('#profile-msg', '');
     save().then(function () {
