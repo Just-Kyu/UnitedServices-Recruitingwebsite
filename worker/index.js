@@ -164,9 +164,11 @@ async function syncCensus(env, n) {
   const table = `${env.SUPABASE_URL}/rest/v1/fmcsa_census`;
   const headers = dbHeaders(env, env.SUPABASE_SERVICE_KEY);
 
-  const have = await fetch(`${table}?usdot=eq.${n}&select=synced_at`, { headers });
+  const have = await fetch(`${table}?usdot=eq.${n}&select=synced_at,status`, { headers });
   const kept = have.ok ? (await have.json())[0] : null;
-  if (kept && Date.now() - Date.parse(kept.synced_at) < CENSUS_FRESH_MS) return { found: true };
+  // An inactive company is turned away, so ask again: it may have just fixed that.
+  if (kept && !/^inactive$/i.test(kept.status || '') &&
+      Date.now() - Date.parse(kept.synced_at) < CENSUS_FRESH_MS) return { found: true };
 
   // With an older copy in hand the backup is not needed: that copy may be newer.
   const rows = await readCensus(env, n, !kept);
@@ -238,11 +240,11 @@ async function sendVerification(request, env) {
   if (company && !company.contact_email) {
     const got = await syncCensus(env, Number(company.usdot));
     if (got.error) return json({ error: 'FMCSA is not answering right now, so we cannot look up your address. ' +
-      'Try again in a few minutes, or ask us to call you.' }, 503);
+      'Try again in a few minutes, or send a request to our admin.' }, 503);
     company = await read();
     if (company && !company.contact_email) return json({ call: true, error: (got.found
       ? 'FMCSA has no email address on file for USDOT ' : 'FMCSA has no company with USDOT ') + company.usdot +
-      ', so we cannot send a code. Tell us who to call instead.' }, 409);
+      ', so we cannot send a code. Send a request to our admin instead.' }, 409);
   }
 
   let issued;
@@ -279,12 +281,40 @@ https://us-unitedservices.com`
 
   if (!mail.ok) {
     const detail = await mail.text();
-    return json({ error: 'Could not send the email. Try the phone option.', detail: detail.slice(0, 200) }, 502);
+    return json({ error: 'We could not send the email. Try again later, or send a request to our admin.', detail: detail.slice(0, 200) }, 502);
   }
+  // Remembered so that mailEvents can say if this very email comes back.
+  const { id } = await mail.json().catch(() => ({}));
+  if (UUID.test(id)) await pg(env, 'code_mailed', { p_carrier: mine, p_mail: id }, env.SUPABASE_SERVICE_KEY).catch(() => null);
 
   const at = String(row.send_to).split('@');
   const masked = at[0].slice(0, 1) + '***@' + at[1].slice(0, 1) + '***.' + at[1].split('.').pop();
   return json({ ok: true, masked });
+}
+
+/* ─────────────────── POST /api/mail-events ───────────────────
+ *
+ * Resend calls this when an email could not be delivered. Only codes matter
+ * here: a dead FMCSA address means the company has to ask the admin instead.
+ * The email's id is the proof. It is random, and only Resend and this server
+ * ever see it, so a made-up call matches nothing. */
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const UNDELIVERED = ['email.bounced', 'email.suppressed', 'email.failed'];
+
+async function mailEvents(request, env) {
+  if (request.method !== 'POST') return json({ error: 'POST only' }, 405);
+  if (need(env, ['SUPABASE_URL', 'SUPABASE_SERVICE_KEY'])) return json({ error: 'Not set up yet' }, 503);
+  const event = (await request.json().catch(() => null)) || {}, data = event.data || {};
+  // A full mailbox or an auto-reply is "transient": the address itself is fine.
+  if (!UNDELIVERED.includes(event.type) || !UUID.test(data.email_id) ||
+      (data.bounce && data.bounce.type === 'Transient')) return json({ ok: true });
+  const mark = () => pg(env, 'code_bounced', { p_mail: data.email_id }, env.SUPABASE_SERVICE_KEY);
+  if (!(await mark())) {
+    // It can come back before we have written down which email it was.
+    await new Promise((r) => setTimeout(r, 2000));
+    await mark();
+  }
+  return json({ ok: true });
 }
 
 /* ─────────────────── POST /api/checkout ─────────────────── */
@@ -499,7 +529,7 @@ function opsLine(p) {
   return {
     credit_order: [`${who} wants to buy ${p.credits} credits`,
       `They were told you will contact them. Once $${((p.cents || 0) / 100).toFixed(2)} arrives, confirm it and the credits are added.`],
-    verify_help: [`${who} needs a call to be verified`, 'They cannot get the code from the FMCSA email. They were told to expect a call in 1-2 work days.'],
+    verify_help: [`${who} asks you to verify them`, 'They cannot use the FMCSA email. Call the FMCSA phone number, then press Mark verified. They were told to expect a response in 1-2 work days.'],
     duplicate_usdot: [`Second sign-up for ${who}`, 'Someone tried to register a USDOT number that already has an account.'],
     no_contact: [`${who} asks for ${p.credits} credits back`, 'They say the driver never responded. This one needs your decision. They were told 1-2 work days.'],
     nobody_called: [`A driver says ${who} never called`, 'The company paid for this driver\'s phone number. Ask them, then put the driver back on the board or keep the hold.']
@@ -643,6 +673,24 @@ ${SIGNOFF}`
     };
   }
 
+  // The admin verified them by hand: the response they were waiting for.
+  if (kind === 'carrier_verified') {
+    return {
+      subject: `${who} is verified`,
+      text:
+`${who} is now verified on United Services.
+
+Drivers see that we confirmed your company, and you can buy credits and unlock
+their phone numbers:
+${link(env, '/app/carrier.html#start')}
+
+Choose which emails you get:
+${link(env, '/app/carrier.html#settings')}
+
+${SIGNOFF}`
+    };
+  }
+
   if (kind === 'marked_hired') {
     return {
       subject: `${who} marked you as hired`,
@@ -756,6 +804,7 @@ function brief(kind, p) {
     contact_prompt_last: ['Last reminder', 'Answer now, or the driver goes back on the board.', C + '#hiring'],
     offer_interest: ['A driver is interested', `Someone wants your offer "${p.offer}".`, C + '#offers'],
     chat_message: ['New message', `${p.from || 'Someone'} wrote to you.`, (p.to === 'carrier' ? C : D) + '#chat'],
+    carrier_verified: ['You are verified', `${who} is now verified.`, C + '#start'],
     marked_hired: ['Congratulations', `${who} marked you as hired.`, D + '#start'],
     search_hit: ['New driver', `${p.count} new for "${p.search}".`, C + '#find'],
     ops_ticket: [...opsLine(p), '/app/admin#today'],
@@ -890,6 +939,7 @@ https://us-unitedservices.com`);
 const ROUTES = {
   '/api/usdot': usdot,
   '/api/send-verification': sendVerification,
+  '/api/mail-events': mailEvents,
   '/api/alert-email': alertEmail,
   '/api/push': pushEndpoint,
   '/api/checkout': checkout,

@@ -61,6 +61,8 @@ check('a legacy service key still goes in both headers',
 
 calls = net({ kept: old(0.5) }); r = await ask({ usdot: 777001 });
 check('a copy under a day old is reused', r.body.found && !to(calls, 'data.transportation.gov'));
+calls = net({ kept: [{ ...old(0.5)[0], status: 'Inactive' }] }); r = await ask({ usdot: 777001 });
+check('unless it says inactive: that is asked again', r.body.found && !!to(calls, 'data.transportation.gov'));
 calls = net({ kept: old(3), fmcsaStatus: 429 }); r = await ask({ usdot: 777001 });
 check('an older copy is used when FMCSA is down', r.status === 200 && r.body.stale === true);
 calls = net({ fmcsaStatus: 429 }); r = await ask({ usdot: 777001 });

@@ -1242,8 +1242,11 @@ begin
     return;
   end if;
 
-  if coalesce(p_terms, '') !~ '^\d{4}-\d{2}-\d{2}(\.\d+)?$' then raise exception 'agree to the Terms of use first'; end if;
   select * into v_census from public.fmcsa_census where usdot = p_usdot;
+  if v_census.status ilike 'inactive' then
+    raise exception 'FMCSA lists USDOT % as inactive. Update it with FMCSA first, then register.', p_usdot;
+  end if;
+  if coalesce(p_terms, '') !~ '^\d{4}-\d{2}-\d{2}(\.\d+)?$' then raise exception 'agree to the Terms of use first'; end if;
 
   insert into public.carriers (usdot, legal_name, dba_name, city, state, contact_email, status, terms_version, terms_accepted_at)
   values (p_usdot,
@@ -1298,6 +1301,10 @@ drop trigger if exists carrier_from_census on public.fmcsa_census;
 create trigger carrier_from_census after insert or update on public.fmcsa_census
   for each row execute function public.carrier_from_census();
 
+alter table public.carrier_verifications
+  add column if not exists mail_id    uuid,
+  add column if not exists bounced_at timestamptz;
+
 create or replace function public.issue_verification_code(p_carrier uuid)
 returns table (code text, send_to text, legal_name text)
 language plpgsql security definer set search_path = public, extensions as $$
@@ -1310,6 +1317,10 @@ begin
   select c.contact_email, c.legal_name into v_email, v_name
     from public.carriers c where c.id = p_carrier and c.status <> 'verified';
   if not found then raise exception 'carrier not found, or already verified'; end if;
+  if exists (select 1 from public.fmcsa_census f join public.carriers c on c.usdot = f.usdot
+              where c.id = p_carrier and f.status ilike 'inactive') then
+    raise exception 'FMCSA lists this USDOT as inactive. Update it with FMCSA first, or send a request to our admin.';
+  end if;
   if v_email is null then
     raise exception 'no FMCSA address on file for this carrier -- use the manual path';
   end if;
@@ -1326,6 +1337,33 @@ begin
 
   return query select v_code, v_email, v_name;
 end $$;
+
+create or replace function public.code_mailed(p_carrier uuid, p_mail uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.carrier_verifications set mail_id = p_mail
+   where id = (select id from public.carrier_verifications
+                where carrier_id = p_carrier order by created_at desc limit 1);
+$$;
+
+create or replace function public.code_bounced(p_mail uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.carrier_verifications set bounced_at = coalesce(bounced_at, now()) where mail_id = p_mail;
+  return found;
+end $$;
+
+create or replace function public.my_verification()
+returns table (code_waiting boolean, bounced boolean, asked_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select coalesce(v.consumed_at is null and v.bounced_at is null and v.attempts < 5 and v.expires_at > now(), false),
+         v.bounced_at is not null,
+         (select max(t.created_at) from public.support_tickets t
+           where t.kind = 'verify_help' and t.status = 'open' and t.usdot = c.usdot and t.created_at >= c.created_at)
+    from public.carriers c
+    left join lateral (select * from public.carrier_verifications
+                        where carrier_id = c.id order by created_at desc limit 1) v on true
+   where c.id = public.my_carrier_id();
+$$;
 
 create or replace function public.verify_carrier_code(p_code text)
 returns boolean
@@ -1367,15 +1405,24 @@ language plpgsql security definer set search_path = public as $$
 declare
   v_carrier uuid := public.my_carrier_id();
   v_usdot   bigint;
+  v_since   timestamptz;
+  v_message text := coalesce(p_message, 'Cannot receive the FMCSA code. Requesting phone verification.');
 begin
   if v_carrier is null then raise exception 'not a carrier'; end if;
-  select usdot into v_usdot from public.carriers where id = v_carrier;
+  select usdot, created_at into v_usdot, v_since from public.carriers where id = v_carrier;
+  if exists (select 1 from public.fmcsa_census where usdot = v_usdot and status ilike 'inactive') then
+    v_message := 'FMCSA lists this USDOT as INACTIVE. ' || v_message;
+  end if;
+
+  update public.support_tickets
+     set name = coalesce(p_name, name), phone = coalesce(p_phone, phone), message = v_message
+   where kind = 'verify_help' and usdot = v_usdot and status = 'open' and created_at >= v_since;
+  if found then return; end if;
 
   insert into public.support_tickets (kind, usdot, email, name, phone, message)
   values ('verify_help', v_usdot,
           (select email from auth.users where id = auth.uid()),
-          p_name, p_phone,
-          coalesce(p_message, 'Cannot receive the FMCSA code. Requesting phone verification.'));
+          p_name, p_phone, v_message);
 
   perform public.audit('verify_help_requested', 'carrier', v_carrier, null);
 end $$;
@@ -1394,6 +1441,7 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 revoke execute on function
+  public.code_mailed(uuid, uuid), public.code_bounced(uuid), public.my_verification(),
   public.register_carrier(bigint, text),
   public.accept_terms(text),
   public.issue_verification_code(uuid),
@@ -1406,6 +1454,7 @@ revoke execute on function
 from public, anon, authenticated;
 
 grant execute on function
+  public.my_verification(),
   public.register_carrier(bigint, text),
   public.accept_terms(text),
   public.verify_carrier_code(text),
@@ -1418,6 +1467,7 @@ to authenticated;
 
 revoke execute on function public.issue_verification_code(uuid)
   from public, anon, authenticated;
+grant execute on function public.code_mailed(uuid, uuid), public.code_bounced(uuid) to service_role;
 
 -- ===== marketplace-billing.sql =====
 
@@ -3018,6 +3068,10 @@ begin
 
   perform public.audit('carrier_verified_manually', 'carrier', p_carrier,
     jsonb_build_object('usdot', v.usdot, 'note', btrim(p_note)));
+
+  perform public.notify_enqueue('carrier_verified', cu.user_id, public.alert_address(cu.user_id), p_carrier,
+                                jsonb_build_object('carrier', v.legal_name))
+     from public.carrier_users cu where cu.carrier_id = p_carrier and cu.is_owner;
 
   return query select v.usdot, v.legal_name, v.status::text;
 end $$;

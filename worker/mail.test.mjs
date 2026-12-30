@@ -26,6 +26,7 @@ const CASES = {
   no_contact_refunded: { driver_name: 'Marcus Webb', carrier: 'Premier Trucking Group' },
   contact_prompt:      { carrier: 'Premier Trucking Group' },
   contact_prompt_last: { carrier: 'Premier Trucking Group' },
+  carrier_verified:    { carrier: 'Premier Trucking Group' },
   ops_ticket:          { what: 'credit_order', company: 'Premier Trucking Group', usdot: 777001, credits: 100, cents: 9600, email: 'sean@premier.com' },
   ops_dispute:         { what: 'nobody_called', company: 'Premier Trucking Group', usdot: 777001, credits: 60, place: 'Dallas, TX', detail: 'No missed calls' }
 };

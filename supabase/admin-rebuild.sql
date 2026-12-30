@@ -152,6 +152,11 @@ begin
   perform public.audit('carrier_verified_manually', 'carrier', p_carrier,
     jsonb_build_object('usdot', v.usdot, 'note', btrim(p_note)));
 
+  -- The response they were promised.
+  perform public.notify_enqueue('carrier_verified', cu.user_id, public.alert_address(cu.user_id), p_carrier,
+                                jsonb_build_object('carrier', v.legal_name))
+     from public.carrier_users cu where cu.carrier_id = p_carrier and cu.is_owner;
+
   return query select v.usdot, v.legal_name, v.status::text;
 end $$;
 

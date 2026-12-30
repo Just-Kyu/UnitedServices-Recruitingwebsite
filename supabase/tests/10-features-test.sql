@@ -170,6 +170,25 @@ select pg_temp.ok((select count(*) from notifications where kind = 'cdl_requeste
 select pg_temp.ok((select count(*) from claim_pushes(5) where endpoint ~ 'abc' and kind = 'cdl_requested') = 1 and (select count(*) from claim_pushes(5)) = 0, 'the phone is told, once');
 select pg_temp.ok(push_keys('{"a":1}') = '{"a":1}' and push_keys('{"a":2}') = '{"a":1}', 'signing keys are made once');
 
+\echo '=== a code that comes back, and asking the admin ==='
+reset role; insert into fmcsa_census (usdot, legal_name, email, status) values (2, 'RIVAL', 'boss@rival.com', 'Active');
+select code is not null as minted from issue_verification_code('cb000000-0000-0000-0000-000000000001');
+select code_mailed('cb000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001');
+set role authenticated; set test.uid = 'c2000000-0000-0000-0000-000000000001';
+select pg_temp.ok((select code_waiting and not bounced and asked_at is null from my_verification()), 'a code is waiting, even after a reload');
+select pg_temp.refused($$select code_bounced('aaaaaaaa-0000-4000-8000-000000000001')$$, 'permission denied', 'a company cannot mark a code as returned');
+select pg_temp.refused($$select code_mailed('cb000000-0000-0000-0000-000000000001', gen_random_uuid())$$, 'permission denied', 'or say which email carried it');
+reset role; select pg_temp.ok(not code_bounced(gen_random_uuid()) and code_bounced('aaaaaaaa-0000-4000-8000-000000000001'), 'only the email that came back counts');
+set role authenticated; select pg_temp.ok((select bounced and not code_waiting from my_verification()), 'the company is told');
+select request_verify_help('Al', '5550100000', null); select request_verify_help('Al', '5550100001', 'Old mailbox'); reset role;
+select pg_temp.ok((select count(*) = 1 and max(phone) = '5550100001' from support_tickets where kind = 'verify_help' and usdot = 2), 'asking again corrects the request instead of adding one');
+update fmcsa_census set status = 'Inactive' where usdot = 2;
+select pg_temp.refused($$select issue_verification_code('cb000000-0000-0000-0000-000000000001')$$, 'inactive', 'no code for a company FMCSA lists as inactive');
+set role authenticated; select pg_temp.ok((select asked_at is not null from my_verification()), 'the request is remembered'); select request_verify_help(null, null, 'We are active now'); reset role;
+select pg_temp.ok((select message ~ 'INACTIVE.*active now' and name = 'Al' from support_tickets where kind = 'verify_help' and usdot = 2), 'and the admin sees that it is inactive');
+set role authenticated; set test.uid = 'c1000000-0000-0000-0000-000000000001'; select pg_temp.ok((select asked_at is null from my_verification()), 'other companies see only their own'); reset role;
+delete from support_tickets where kind = 'verify_help'; delete from fmcsa_census where usdot = 2;
+
 \echo '=== blocked ==='
 update carriers set is_blocked = true where usdot = 1; set role authenticated; set test.uid = 'd1000000-0000-0000-0000-000000000001';
 select pg_temp.ok(offers_for_me() = '[]' and (select count(*) from company_cards) = 0, 'a blocked company disappears');

@@ -82,8 +82,8 @@
           '<div class="card" style="margin-top:14px">' +
           '<div class="note warn">' + (got === 'ok'
             ? '<b>FMCSA has no carrier with USDOT ' + A.esc(n) + '.</b> ' +
-              'Check the number. If it is right and brand new, you can still register ' +
-              'and verify by phone.'
+              'Check the number. If it is right and brand new, you can still register, then send ' +
+              'a request to our admin to verify you. Expect a response in 1-2 work days.'
             : '<b>We could not reach FMCSA just now.</b> Try again in a minute, or register ' +
               'now: we will ask FMCSA again for your company name and the address for your code.') +
           '</div>' + AGREE +
@@ -99,6 +99,7 @@
       }
 
       var where = [f.city, f.state].filter(Boolean).join(', ');
+      var off = /^inactive$/i.test(f.status || '') && !f.already_registered;
       A.one('#o-found').innerHTML =
         '<div class="card" style="margin-top:14px">' +
           '<h2>' + A.esc(f.legal_name) + '</h2>' +
@@ -110,17 +111,20 @@
             '<div><dt>Verification email</dt><dd>' +
               (f.has_email ? A.esc(mail || f.masked_email) : 'none on file') + '</dd></div>' +
           '</div>' +
-          (f.has_email
+          (off
+            ? '<div class="note warn"><b>FMCSA lists this USDOT as inactive.</b> Only active companies can ' +
+              'register. Update your record with FMCSA (form MCS-150), then look it up here again.</div>'
+            : f.has_email
             ? '<p class="hint">This is the address FMCSA has on file for this USDOT, and we cannot ' +
-              'change it. Registering sends nothing: you choose when we email the code to it.</p>'
-            : '<div class="note warn"><b>No address on file.</b> Around a third of carriers ' +
-              'have none. Register and we will verify you by phone instead, on the number ' +
-              'SAFER lists.</div>') +
-          (f.already_registered ? '' : AGREE) +
-          '<div class="btn-row"><button class="b" id="o-reg">' +
-            (f.already_registered ? 'Contact support' : 'This is us — register') + '</button></div>' +
+              'change it. Registering sends nothing: you choose when we email the code to it.</p>' +
+              '<p class="hint">No access to that inbox? Register, then send a request to our admin. Expect a response in 1-2 work days.</p>'
+            : '<div class="note warn"><b>FMCSA has no email for this company,</b> so we cannot send a code. ' +
+              'Register, then send a request to our admin to verify you. Expect a response in 1-2 work days.</div>') +
+          (f.already_registered || off ? '' : AGREE) +
+          (off ? '' : '<div class="btn-row"><button class="b" id="o-reg">' +
+            (f.already_registered ? 'Contact support' : 'This is us — register') + '</button></div>') +
         '</div>';
-      A.one('#o-reg').addEventListener('click', function () { register(n, this); });
+      if (!off) A.one('#o-reg').addEventListener('click', function () { register(n, this); });
     }).catch(function (err) {
       A.busy(btn, false);
       A.say('#usdot-msg', A.clean(err), 'bad');
@@ -142,7 +146,7 @@
           '<div class="card" style="margin-top:14px"><div class="note bad">' +
           '<b>USDOT ' + A.esc(usdot) + ' is already registered.</b><br>' +
           'We have opened a support ticket with your email address and someone will ' +
-          'contact you to sort out access. If another office at your company signed up ' +
+          'contact you to sort out access. Expect a response in 1-2 work days. If another office at your company signed up ' +
           'first, they can add you directly.</div></div>';
         return;
       }
@@ -191,7 +195,7 @@
         '</div><div class="spacer"></div><span class="tag warn">Not verified</span></div>' +
 
         '<div class="note">Drivers see that we could not confirm you, and some will decline ' +
-          'on that basis alone. Verifying takes a minute.</div>' +
+          'on that basis alone. With the emailed code it takes a minute.</div>' +
         '<p class="hint" id="v-where" role="status"></p>' +
 
         '<div class="btn-row">' +
@@ -206,16 +210,17 @@
           '<div class="btn-row"><button class="b" id="v-check" type="submit">Verify</button></div>' +
         '</form>' +
         '<div id="v-help-form" hidden>' +
-          '<div class="note">We will call the number FMCSA lists for USDOT ' +
-            A.esc(carrier.usdot) + ' and confirm you are who you say. Tell us who to ask for.</div>' +
+          '<div class="note"><b>Ask our admin to verify you.</b> We call the phone number FMCSA lists for USDOT ' +
+            A.esc(carrier.usdot) + ', so tell us who to ask for. Expect a response in 1-2 work days.</div>' +
           '<div class="row c2">' +
             '<label class="field"><span>Your name</span><input id="h-name" placeholder="Sean"></label>' +
             '<label class="field"><span>Best number</span><input id="h-phone" type="tel" placeholder="(555) 555-0100"></label>' +
           '</div>' +
           '<label class="field"><span>Anything we should know</span>' +
             '<textarea id="h-msg" rows="2" placeholder="Previous owner set up the DOT email and we cannot access it."></textarea></label>' +
-          '<div class="btn-row"><button class="b" id="h-send">Request a call</button></div>' +
+          '<div class="btn-row"><button class="b" id="h-send">Send request</button></div>' +
         '</div>' +
+        '<div class="note" id="v-asked" role="status" hidden></div>' +
       '</div>';
 
     A.one('#v-send').addEventListener('click', sendCode);
@@ -225,6 +230,41 @@
     A.one('#f-code').addEventListener('submit', checkCode);
     A.one('#h-send').addEventListener('click', helpRequest);
     where();
+    state(true);
+  }
+
+  // Where this company stands: a code waiting, a code that came back, or a
+  // request already with the admin. Kept in the database, so it is still true
+  // after they close the page to look for the code.
+  var ver = {};
+  function state(first) {
+    return A.rpc('my_verification').then(function (r) {
+      ver = (r && r[0]) || {};
+      if (!A.one('#v-asked') || verified()) return;
+      if (ver.asked_at) {
+        A.one('#v-asked').innerHTML = '<b>Your request is with our admin.</b> Sent ' + A.ago(ver.asked_at) + '. Expect a response in 1-2 work days.';
+        A.one('#v-asked').hidden = false;
+        A.one('#v-help').hidden = A.one('#v-help-form').hidden = true;
+      }
+      if (ver.bounced) {
+        A.one('#f-code').hidden = true;
+        A.one('#v-where').hidden = true;
+        A.say('#v-msg', 'The code could not be delivered. ' + (carrier.contact_email || 'That address') +
+                        ' does not accept email any more.' + (ver.asked_at ? '' : ' Send a request to our admin instead.'), 'warn');
+        byPhone();
+      } else if (first && ver.code_waiting) {
+        A.one('#f-code').hidden = false;
+        A.say('#v-msg', 'We already sent a code. Enter it here, or send a new one.', 'ok');
+      }
+    }).catch(function () { /* the buttons still work without it */ });
+  }
+  // An address that does not exist answers within a minute or so.
+  function follow(times) {
+    if (!times) return;
+    setTimeout(function () {
+      if (verified() || !A.one('#v-asked')) return;
+      state().then(function () { if (!ver.bounced) follow(times - 1); });
+    }, 5000);
   }
 
   // Says where the code will go before anyone asks for one. A company that was
@@ -243,8 +283,8 @@
         return record().then(function (f) {
           if (f) { reload(); return null; }   // draws this card again, complete
           el.textContent = got === 'offline' ? A.OFFLINE : got === 'ok'
-            ? 'FMCSA has no company with USDOT ' + dot + ', so we verify you by phone.'
-            : 'FMCSA is not answering right now. Try again in a few minutes, or ask us to call you.';
+            ? 'FMCSA has no company with USDOT ' + dot + ', so our admin has to verify you.'
+            : 'FMCSA is not answering right now. Try again in a few minutes, or send a request to our admin.';
           if (got === 'ok') byPhone();
           return null;
         });
@@ -254,18 +294,18 @@
       var to = carrier.contact_email || f.masked_email;
       el.textContent = f.has_email
         ? 'The code goes to ' + to + ', the address FMCSA has on file for this USDOT.'
-        : 'FMCSA has no email address on file for this USDOT, so we verify you by phone.';
+        : 'FMCSA has no email address on file for this USDOT, so our admin has to verify you.';
       // Name the inbox on the button itself: it is the company's, not theirs.
       if (f.has_email) A.one('#v-send').textContent = 'Send code to ' + to;
       else byPhone();
     }).catch(function () { el.textContent = ''; });
   }
 
-  // No address to send a code to: the call is the only way, so open it.
+  // No address that works: asking the admin is the only way, so open that.
   function byPhone() {
     A.one('#v-send').hidden = true;
     A.one('#v-help').hidden = true;
-    A.one('#v-help-form').hidden = false;
+    A.one('#v-help-form').hidden = !!ver.asked_at;
   }
 
   // The code is minted and mailed server-side: issue_verification_code is
@@ -296,6 +336,7 @@
       A.say('#v-msg', 'Code sent to ' + (carrier.contact_email || res.j.masked || 'the address on file') +
                       '. It expires in 30 minutes.', 'ok');
       A.one('#v-code').focus();
+      follow(12);
     }).catch(function (err) {
       A.busy(btn, false);
       A.say('#v-msg', A.clean(err), 'bad');
@@ -326,8 +367,9 @@
     }).then(function () {
       A.busy(btn, false);
       A.nudge();
-      A.one('#v-help-form').hidden = true;
-      A.say('#v-msg', 'Request received. Expect a call in 1–2 working days.', 'ok');
+      A.say('#v-msg', '');
+      A.toast('Request sent. Expect a response in 1-2 work days.');
+      return state();
     }).catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
   }
 
