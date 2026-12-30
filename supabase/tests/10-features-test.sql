@@ -27,6 +27,7 @@ insert into profiles (id, role) values
 insert into carriers (id, usdot, legal_name, city, state, status, credits) values
   ('ca000000-0000-0000-0000-000000000001', 1, 'ACME', 'Columbus', 'OH', 'verified', 500),
   ('cb000000-0000-0000-0000-000000000001', 2, 'RIVAL', 'Tulsa', 'OK', 'unverified', 0);
+alter table carriers alter column terms_version set default '2026-12-28.2'; update carriers set terms_version = default;
 insert into carrier_users values ('ca000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', true),
   ('cb000000-0000-0000-0000-000000000001', 'c2000000-0000-0000-0000-000000000001', true);
 insert into driver_profiles (id, user_id, first_name, last_name, full_name, phone, city, state, exp_months, categories, equipment, routes, sap_status, is_published, availability) values

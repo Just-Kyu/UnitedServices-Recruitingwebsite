@@ -25,7 +25,9 @@ const CASES = {
                       carrier_at: 'Columbus, OH', carrier_phone: '614-555-0100' },
   no_contact_refunded: { driver_name: 'Marcus Webb', carrier: 'Premier Trucking Group' },
   contact_prompt:      { carrier: 'Premier Trucking Group' },
-  contact_prompt_last: { carrier: 'Premier Trucking Group' }
+  contact_prompt_last: { carrier: 'Premier Trucking Group' },
+  ops_ticket:          { what: 'credit_order', company: 'Premier Trucking Group', usdot: 777001, credits: 100, cents: 9600, email: 'sean@premier.com' },
+  ops_dispute:         { what: 'nobody_called', company: 'Premier Trucking Group', usdot: 777001, credits: 60, place: 'Dallas, TX', detail: 'No missed calls' }
 };
 
 for (const [kind, payload] of Object.entries(CASES)) {
@@ -81,6 +83,14 @@ check('the driver is given the carrier number to call', /614-555-0100/.test(unlo
 check('contact_unlocked works without a carrier phone',
   !/Their number/.test(render('contact_unlocked',
     { ...CASES.contact_unlocked, carrier_phone: null }, env).text));
+
+// The operator reads these on a phone: what happened, who, and how to reach them.
+const order = render('ops_ticket', CASES.ops_ticket, env);
+check('an order says who, how much and what is owed', /Premier Trucking Group wants to buy 100 credits/.test(order.subject) && /\$96\.00/.test(order.text) && /sean@premier\.com/.test(order.text));
+for (const what of ['verify_help', 'duplicate_usdot', 'no_contact', 'nobody_called', 'something_new']) {
+  const m = render('ops_ticket', { what, usdot: 5, credits: 60 }, env);
+  check(`the operator alert for ${what} reads whole`, /USDOT 5/.test(m.subject) && !/undefined|null|NaN/.test(m.subject + m.text));
+}
 
 check('an unknown kind returns null rather than throwing', render('nope', {}, env) === null);
 

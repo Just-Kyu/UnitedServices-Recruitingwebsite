@@ -48,6 +48,9 @@
     }).then(function (r) { return r.ok ? 'ok' : 'fmcsa'; }, function () { return 'offline'; });
   }
 
+  var AGREE = '<label class="check box"><input type="checkbox" id="o-terms"><span>I agree to the ' +
+    '<a href="../terms.html" target="_blank" rel="noopener">Terms of use</a>, and I am allowed to act for this company</span></label>';
+
   A.one('#f-usdot').addEventListener('submit', function (e) {
     e.preventDefault();
     var n = parseInt(String(A.one('#o-usdot').value).replace(/\D/g, ''), 10);
@@ -83,7 +86,7 @@
               'and verify by phone.'
             : '<b>We could not reach FMCSA just now.</b> Try again in a minute, or register ' +
               'now: we will ask FMCSA again for your company name and the address for your code.') +
-          '</div>' +
+          '</div>' + AGREE +
           '<div class="btn-row"><button class="b" id="o-anyway">Register anyway</button></div></div>';
         A.one('#o-anyway').addEventListener('click', function () { register(n, this); });
         return;
@@ -113,6 +116,7 @@
             : '<div class="note warn"><b>No address on file.</b> Around a third of carriers ' +
               'have none. Register and we will verify you by phone instead, on the number ' +
               'SAFER lists.</div>') +
+          (f.already_registered ? '' : AGREE) +
           '<div class="btn-row"><button class="b" id="o-reg">' +
             (f.already_registered ? 'Contact support' : 'This is us — register') + '</button></div>' +
         '</div>';
@@ -124,8 +128,10 @@
   });
 
   function register(usdot, btn) {
+    var box = A.one('#o-terms');
+    if (box && !box.checked) { A.toast('Tick the box to agree to the Terms of use first.', true); box.focus(); return; }
     A.busy(btn, true, 'Registering');
-    A.rpc('register_carrier', { p_usdot: usdot }).then(function (rows) {
+    A.rpc('register_carrier', { p_usdot: usdot, p_terms: box ? A.TERMS : null }).then(function (rows) {
       A.busy(btn, false);
       var c = rows && rows[0];
 
@@ -147,6 +153,26 @@
     }).catch(function (err) {
       A.busy(btn, false);
       A.say('#usdot-msg', A.clean(err), 'bad');
+    });
+  }
+
+  // Registered before we asked, or the terms have changed since.
+  function askTerms() {
+    var host = A.one('#terms-ask');
+    if (carrier.terms_version === A.TERMS) { host.innerHTML = ''; return; }
+    if (host.innerHTML) return;
+    host.innerHTML = '<div class="card alert"><h2>Agree to the Terms of use</h2>' +
+      '<p class="lede">Needed before you ask drivers for their CDL or buy credits.</p>' + AGREE +
+      '<div class="btn-row"><button class="b" id="t-go" type="button">I agree</button></div></div>';
+    A.one('#t-go').addEventListener('click', function () {
+      var btn = this;
+      if (!A.one('#o-terms').checked) { A.toast('Tick the box first.', true); return; }
+      A.busy(btn, true);
+      A.rpc('accept_terms', { p_version: A.TERMS }).then(function () {
+        carrier.terms_version = A.TERMS;
+        askTerms();
+        A.toast('Thank you. You are all set.');
+      }).catch(function (err) { A.busy(btn, false); A.toast(A.clean(err), true); });
     });
   }
 
@@ -299,6 +325,7 @@
       p_message: A.one('#h-msg').value.trim() || null
     }).then(function () {
       A.busy(btn, false);
+      A.nudge();
       A.one('#v-help-form').hidden = true;
       A.say('#v-msg', 'Request received. Expect a call in 1–2 working days.', 'ok');
     }).catch(function (err) { A.busy(btn, false); A.say('#v-msg', A.clean(err), 'bad'); });
@@ -740,6 +767,7 @@
       var c = rows && rows[0], host = A.one('#contact-' + x.id);
       if (!host) return;
       if (!c) { host.innerHTML = '<div class="note">Details unavailable.</div>'; return; }
+      if (!c.full_name && !c.phone && !c.email) { host.innerHTML = '<div class="note"><b>This driver deleted their account.</b> Their details are no longer here.</div>'; return; }
       if (c.full_name) A.one('#sheet-h').textContent = c.full_name;
       var tel = String(c.phone || '').replace(/[^\d+]/g, '');
       host.innerHTML =
@@ -1040,6 +1068,7 @@
     return A.rpc('request_credits', { p_pack: id }).then(function (r) {
       var o = r[0];
       A.busy(btn, false);
+      A.nudge();
       A.say('#pack-msg', 'Request sent: ' + o.credits + ' credits for ' + money(o.price_cents) +
         '. We will email payment details to ' + o.email +
         '. Your credits are added here once the payment arrives.', 'ok');
@@ -1107,6 +1136,7 @@
       A.one('#portal').hidden = false;
       A.slide();
       A.bar(carrier.legal_name + (verified() ? '' : ' · unverified'));
+      askTerms();
       banner();
       start();
       return credits();

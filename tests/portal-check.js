@@ -102,7 +102,7 @@ const CARRIER_DATA = {
   tables: {
     profiles: [{ id: CARRIER_UID, role: 'carrier' }],
     carriers: [{ id: 'cccc', usdot: 111111, legal_name: 'CARRIER A LLC', dba_name: null,
-                 city: 'Columbus', state: 'OH', status: 'verified', credits: 140, is_blocked: false }],
+                 city: 'Columbus', state: 'OH', status: 'verified', credits: 140, is_blocked: false, terms_version: '2026-12-28.2' }],
     driver_search: [
       { id: 'd1', first_name: 'John', last_name: 'D.', city: 'Columbus', state: 'OH', years_exp: 3, cdl_class: 'A',
         equipment: ['Dry Van', 'Reefer'], routes: ['OTR'], endorsements: ['Hazmat'],

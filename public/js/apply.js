@@ -49,19 +49,6 @@
       });
     });
   });
-  // ---- file upload ----
-  var fileInput = document.getElementById('resume');
-  var upload = document.getElementById('upload');
-  if (upload && fileInput) {
-    upload.addEventListener('click', function () { fileInput.click(); });
-    fileInput.addEventListener('change', function () {
-      if (fileInput.files.length) {
-        upload.classList.add('has-file');
-        upload.querySelector('.up-main').textContent = fileInput.files[0].name;
-        upload.querySelector('.up-sub').textContent = 'Tap to replace';
-      }
-    });
-  }
   // clear errors on input
   root.querySelectorAll('input,select').forEach(function (f) {
     f.addEventListener('input', function () { var fl = f.closest('.field'); if (fl) fl.classList.remove('err'); });

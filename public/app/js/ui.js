@@ -70,16 +70,18 @@
   A.shut = function () { if (sheet && sheet.open) sheet.close(); };
   A.sheetOn = function (key) { if (key !== undefined && sheet) sheet.dataset.on = key; return sheet && sheet.open ? sheet.dataset.on : ''; };
 
-  // A question in the page's own style. Resolves true or false.
+  // A question in the page's own style. Resolves true or false. With a note
+  // field, yes resolves to what they typed, which can be empty.
   A.ask = function (q) {
     return new Promise(function (done) {
       var d = make('<dialog class="ask" id="ask" aria-labelledby="ask-h"><h2 id="ask-h">' + esc(q.title) + '</h2>' +
         q.text.map(function (t) { return '<p>' + esc(t) + '</p>'; }).join('') +
+        (q.note ? '<label class="field"><span>' + esc(q.note) + '</span><textarea id="ask-note" rows="2" maxlength="500"></textarea></label>' : '') +
         '<div class="btn-row"><button class="b" id="ask-yes" type="button">' + esc(q.yes) + '</button>' +
         '<button class="b ghost" id="ask-no" type="button">Cancel</button></div></dialog>');
       var said = false;
       document.body.appendChild(d);
-      d.querySelector('#ask-yes').addEventListener('click', function () { said = true; d.close(); });
+      d.querySelector('#ask-yes').addEventListener('click', function () { said = q.note ? d.querySelector('#ask-note').value.trim() : true; d.close(); });
       d.querySelector('#ask-no').addEventListener('click', function () { d.close(); });
       d.addEventListener('close', function () { d.remove(); done(said); });
       d.showModal();

@@ -58,7 +58,7 @@ const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).to
 const sign = (h) => crypto.createHmac('sha256', SECRET).update(h).digest('base64url');
 function token(u, email) {
   const h = b64({ alg: 'HS256', typ: 'JWT' }) + '.' +
-    b64({ sub: u.id, email, role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+    b64({ sub: u.id, email, role: 'authenticated', amr: [{ method: 'password', timestamp: Math.floor(Date.now() / 1000) }], exp: Math.floor(Date.now() / 1000) + 3600 });
   return h + '.' + sign(h);
 }
 function who(req) {
@@ -70,7 +70,7 @@ function who(req) {
   const [h, p, s] = auth.split('.');
   if (sign(h + '.' + p) !== s) return { error: 'Invalid JWT' };
   const c = JSON.parse(Buffer.from(p, 'base64url'));
-  return { role: 'authenticated', uid: c.sub, email: c.email };
+  return { role: 'authenticated', uid: c.sub, email: c.email, claims: c };
 }
 // Errors as Supabase words them: a number in code, the name in error_code.
 const oops = (n, code, msg) => [n, { code: n, error_code: code, msg }];
@@ -86,7 +86,7 @@ async function rest(req, url, body, me) {
   try {
     await c.query('begin');
     await c.query(`set local role ${me.role}`);
-    await c.query(`select set_config('test.uid', $1, true)`, [me.uid || '']);
+    await c.query(`select set_config('test.uid', $1, true), set_config('request.jwt.claims', $2, true)`, [me.uid || '', JSON.stringify(me.claims || {})]);
     const out = await run(c, req, url, body);
     await c.query('commit');
     return out;
@@ -172,6 +172,9 @@ function mail(kind, email, u) {
 }
 async function auth(req, url, body, me) {
   const route = url.pathname.replace('/auth/v1', ''), email = String((body && body.email) || '').toLowerCase();
+  // Gone from the database is gone from here too.
+  const old = world.users.get(email);
+  if (old && !(await db.query('select 1 from auth.users where id = $1', [old.id])).rows.length) world.users.delete(email);
   const u = world.users.get(email);
   if (route === '/signup') {
     if (u && u.confirmed) return [200, { ...userOf({ id: crypto.randomUUID(), meta: {} }, email), identities: [] }];

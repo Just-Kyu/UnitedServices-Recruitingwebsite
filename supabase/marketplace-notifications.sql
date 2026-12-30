@@ -334,6 +334,53 @@ create trigger contact_unlocked_notify after insert on public.contact_unlocks
   for each row execute function public.on_contact_unlocked();
 
 -- ===========================================================================
+-- The operator. An order for credits, a call for help or a dispute waits for a
+-- person, so it reaches them instead of waiting for them to look.
+-- ===========================================================================
+create or replace function public.tell_operators(p_kind text, p_payload jsonb) returns void
+language sql security definer set search_path = public as $$
+  select public.notify_enqueue(p_kind, p.id, public.alert_address(p.id), null, p_payload)
+    from public.profiles p where p.role = 'admin';
+$$;
+
+create or replace function public.on_ticket() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  -- Pressing the same button again is one alert an hour, not one a click.
+  if exists (select 1 from public.support_tickets t
+              where t.id <> new.id and t.kind = new.kind and t.created_at > now() - interval '1 hour'
+                and t.usdot is not distinct from new.usdot and t.email is not distinct from new.email
+                and t.pack_id is not distinct from new.pack_id) then return new; end if;
+  perform public.tell_operators('ops_ticket', jsonb_build_object(
+    'what', new.kind, 'usdot', new.usdot, 'email', new.email, 'name', new.name, 'phone', new.phone,
+    'message', left(new.message, 600), 'cents', new.amount_cents,
+    'credits', (select p.credits from public.credit_packs p where p.id = new.pack_id),
+    'company', coalesce((select c.legal_name from public.carriers c where c.usdot = new.usdot and c.closed_at is null),
+                        (select f.legal_name from public.fmcsa_census f where f.usdot = new.usdot))));
+  return new;
+end $$;
+drop trigger if exists ticket_notify on public.support_tickets;
+create trigger ticket_notify after insert on public.support_tickets
+  for each row execute function public.on_ticket();
+
+create or replace function public.on_dispute() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.tell_operators('ops_dispute', jsonb_build_object(
+      'what', new.reason, 'detail', left(new.detail, 600), 'company', c.legal_name, 'usdot', c.usdot,
+      'phone', coalesce(c.contact_phone, (select f.phone from public.fmcsa_census f where f.usdot = c.usdot)),
+      'credits', u.credits_spent, 'place', nullif(concat_ws(', ', d.city, d.state), '')))
+    from public.contact_unlocks u
+    join public.carriers c on c.id = u.carrier_id
+    join public.driver_profiles d on d.id = u.driver_id
+   where u.id = new.unlock_id;
+  return new;
+end $$;
+drop trigger if exists dispute_notify on public.disputes;
+create trigger dispute_notify after insert on public.disputes
+  for each row execute function public.on_dispute();
+
+-- ===========================================================================
 -- Draining — service_role only
 -- ===========================================================================
 
@@ -479,5 +526,6 @@ revoke execute on function
   public.finish_notification(uuid, boolean, text),
   public.requeue_stuck_notifications(),
   public.queue_contact_reminders(),
-  public.on_cdl_request(), public.on_cdl_decided(), public.on_contact_unlocked()
+  public.on_cdl_request(), public.on_cdl_decided(), public.on_contact_unlocked(),
+  public.tell_operators(text, jsonb), public.on_ticket(), public.on_dispute()
 from public, anon, authenticated;

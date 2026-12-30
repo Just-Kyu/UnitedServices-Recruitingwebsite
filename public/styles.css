@@ -276,7 +276,7 @@ body.cursor-on a, body.cursor-on button { cursor: none; }
 .nav-toggle { display: none; background: none; border: none; color: #fff; padding: 8px; }
 
 @media (max-width: 920px) {
-  .nav-links, .nav-cta .btn-ghost { display: none; }
+  .nav-links, .nav-cta .btn-ghost:not(.nav-in) { display: none; }
   .nav-toggle { display: inline-flex; }
   /* Less glass area to blur through on a phone — deepen the fill so section
      headings scrolling underneath don't read through the pill. A long CTA
@@ -290,13 +290,36 @@ body.cursor-on a, body.cursor-on button { cursor: none; }
   .nav-cta .cta-full { display: none; }
   .nav-cta .cta-short { display: inline; }
 }
-@media (max-width: 380px) {
+@media (min-width: 921px) and (max-width: 1120px) {
+  /* A tablet on its side: everything on one line. */
+  .nav-links a, .nav-brand .bt, .nav-cta .btn { white-space: nowrap; }
+  .nav-links a { padding: 9px 8px; font-size: 13.5px; }
+  .nav-cta { gap: 6px; }
+  .nav-cta .btn { padding-left: 12px; padding-right: 12px; }
+}
+@media (min-width: 921px) and (max-width: 990px) {
+  .nav-links a { padding: 9px 5px; font-size: 13px; }
+  .nav-cta .btn { padding-left: 10px; padding-right: 10px; }
+  .nav-cta .cta-full { display: none; }
+  .nav-cta .cta-short { display: inline; }
+}
+@media (max-width: 480px) {
+  /* "Sign in" has to fit beside the wordmark: words instead of a pill, and the
+     bar closes up a little. */
+  .nav { gap: 6px; padding-left: 13px; }
+  .nav-brand { gap: 9px; }
+  .nav-brand .bt { font-size: 14px; }
+  .nav-cta { gap: 5px; }
+  .nav-cta .btn { padding: 10px 12px; }
+  .nav-cta .nav-in, .nav-cta .nav-in:hover { padding: 10px 5px; background: none; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (max-width: 385px) {
   /* Small phones (SE/mini): there isn't room for the wordmark, the CTA and
      the menu button at once — the mark carries the brand on its own rather
      than the text sliding under the button. */
   .nav-brand span:last-child { display: none; }
   .nav-brand img { width: 30px; }
-  .nav-cta .btn { padding: 10px 14px; font-size: 12.5px; }
+  .nav-cta .btn { padding: 10px 12px; font-size: 12.5px; }
 }
 
 /* mobile menu — above .nav-shell (800) so the navbar can't cover the open

@@ -99,7 +99,8 @@ begin
                         v_u.credits_spent, v_opens, v_closes; return;
   end if;
   if exists (select 1 from public.disputes d
-              where d.unlock_id = p_unlock and d.status = 'open') then
+              where d.unlock_id = p_unlock and d.status = 'open'
+                and d.reason <> 'nobody_called') then   -- that one is the driver's
     return query select false, true,
       ('Your claim is with support. Expect a response in 1-2 work days while we ' ||
        'review your request and check the case.')::text,

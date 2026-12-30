@@ -21,6 +21,7 @@ insert into fmcsa_census (usdot,legal_name,email,phone,city,state) values
 insert into carriers (id,usdot,legal_name,status,credits) values
   ('cc000000-0000-0000-0000-000000000001',777001,'PREMIER TRUCKING GROUP LLC','verified',40),
   ('cc000000-0000-0000-0000-000000000002',777002,'DEAD MAILBOX LLC','unverified',0);
+alter table carriers alter column terms_version set default '2026-12-28.2'; update carriers set terms_version = default;
 insert into carrier_users (carrier_id,user_id,is_owner) values
   ('cc000000-0000-0000-0000-000000000001','ca000000-0000-0000-0000-000000000001',true);
 

@@ -286,7 +286,7 @@ exception when duplicate_object then null; end $$;
 create table if not exists public.carriers (
   id              uuid primary key default gen_random_uuid(),
   created_at      timestamptz not null default now(),
-  usdot           bigint not null unique,          -- one account per USDOT
+  usdot           bigint not null,                 -- one open account per USDOT, below
   mc_number       text,
   legal_name      text not null,
   dba_name        text,
@@ -306,6 +306,11 @@ create table if not exists public.carriers (
   is_blocked      boolean not null default false
 );
 create index if not exists carriers_status_idx on public.carriers (status, created_at desc);
+alter table public.carriers add column if not exists terms_version     text;
+alter table public.carriers add column if not exists terms_accepted_at timestamptz;
+alter table public.carriers add column if not exists closed_at timestamptz;
+alter table public.carriers drop constraint if exists carriers_usdot_key;
+create unique index if not exists carriers_usdot_open_idx on public.carriers (usdot) where closed_at is null;
 
 create table if not exists public.carrier_users (
   carrier_id  uuid not null references public.carriers(id) on delete cascade,
@@ -341,7 +346,7 @@ create table if not exists public.intro_claims (
 
 create table if not exists public.driver_profiles (
   id             uuid primary key default gen_random_uuid(),
-  user_id        uuid not null unique references auth.users(id) on delete cascade,
+  user_id        uuid unique references auth.users(id) on delete cascade,   -- null: deleted, emptied, kept for the payment
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now(),
   last_active_at timestamptz not null default now(),
@@ -374,6 +379,7 @@ create index if not exists driver_profiles_category_idx on public.driver_profile
 
 alter table public.driver_profiles add column if not exists first_name text;
 alter table public.driver_profiles add column if not exists last_name  text;
+alter table public.driver_profiles alter column user_id drop not null;
 
 alter table public.driver_profiles add column if not exists categories text[] not null default '{}';
 alter table public.driver_profiles add column if not exists exp_months int
@@ -638,14 +644,16 @@ declare
   v_live     int;
   v_today    int;
   v_verified boolean;
+  v_terms    text;
   v_id       uuid;
 begin
   if v_carrier is null then raise exception 'not a carrier'; end if;
 
-  select c.credits, (c.status = 'verified') into v_credits, v_verified
+  select c.credits, (c.status = 'verified'), c.terms_version into v_credits, v_verified, v_terms
     from public.carriers c
    where c.id = v_carrier and not c.is_blocked;
   if not found then raise exception 'carrier not found or blocked'; end if;
+  if v_terms is null then raise exception 'agree to the Terms of use first'; end if;
 
   select count(*) into v_today
     from public.cdl_requests r
@@ -904,17 +912,22 @@ end $$;
 
 create or replace function public.dispute_contact(p_unlock uuid, p_reason text) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_driver uuid;
+declare v_u public.contact_unlocks;
 begin
-  select d.id into v_driver
+  select u.* into v_u
     from public.contact_unlocks u
     join public.driver_profiles d on d.id = u.driver_id
-   where u.id = p_unlock and d.user_id = auth.uid();
+   where u.id = p_unlock and d.user_id = auth.uid()
+     for update of u;
   if not found then raise exception 'unlock not found'; end if;
+  if v_u.driver_disputed_at is not null then raise exception 'you have already told us about this company'; end if;
+  if v_u.released_at is not null then raise exception 'you are already back on the board'; end if;
+  if v_u.unlocked_at > now() - interval '24 hours' then raise exception 'give them 24 hours to call first'; end if;
 
   update public.contact_unlocks set driver_disputed_at = now() where id = p_unlock;
-  insert into public.disputes (unlock_id, raised_by, reason) values (p_unlock, auth.uid(), p_reason);
-  perform public.audit('contact_disputed', 'unlock', p_unlock, jsonb_build_object('reason', p_reason));
+  insert into public.disputes (unlock_id, raised_by, reason, detail)
+  values (p_unlock, auth.uid(), 'nobody_called', nullif(left(btrim(p_reason), 500), ''));
+  perform public.audit('contact_disputed', 'unlock', p_unlock, '{}'::jsonb);
 end $$;
 
 create or replace function public.lookup_usdot(p_usdot bigint)
@@ -1116,7 +1129,8 @@ language sql stable security definer set search_path = public as $$
     f.usdot, f.legal_name, f.dba_name, f.city, f.state, f.status,
     (f.email is not null and f.email <> '') as has_email,
     public.mask_email(f.email) as masked_email,
-    exists (select 1 from public.carriers c where c.usdot = p_usdot) as already_registered
+    exists (select 1 from public.carriers c
+             where c.usdot = p_usdot and (c.closed_at is null or c.is_blocked)) as already_registered
   from public.fmcsa_census f
   where f.usdot = p_usdot;
 $$;
@@ -1127,7 +1141,8 @@ language sql stable security definer set search_path = public as $$
    where f.usdot = p_usdot and public.my_role() = 'carrier';
 $$;
 
-create or replace function public.register_carrier(p_usdot bigint)
+drop function if exists public.register_carrier(bigint);
+create or replace function public.register_carrier(p_usdot bigint, p_terms text default null)
 returns table (
   carrier_id uuid, legal_name text, dba_name text, city text, state text,
   has_email boolean, masked_email text, status text
@@ -1153,7 +1168,8 @@ begin
     return;
   end if;
 
-  select id into v_existing from public.carriers where usdot = p_usdot;
+  select id into v_existing from public.carriers
+   where usdot = p_usdot and (closed_at is null or is_blocked) limit 1;
   if v_existing is not null then
     insert into public.support_tickets (kind, usdot, email, message)
     values ('duplicate_usdot', p_usdot,
@@ -1172,20 +1188,21 @@ begin
     return;
   end if;
 
+  if coalesce(p_terms, '') !~ '^\d{4}-\d{2}-\d{2}(\.\d+)?$' then raise exception 'agree to the Terms of use first'; end if;
   select * into v_census from public.fmcsa_census where usdot = p_usdot;
 
-  insert into public.carriers (usdot, legal_name, dba_name, city, state, contact_email, status)
+  insert into public.carriers (usdot, legal_name, dba_name, city, state, contact_email, status, terms_version, terms_accepted_at)
   values (p_usdot,
           coalesce(v_census.legal_name, 'USDOT ' || p_usdot),
           v_census.dba_name, v_census.city, v_census.state, v_census.email,
-          'unverified')
+          'unverified', p_terms, now())
   returning id into v_id;
 
   insert into public.carrier_users (carrier_id, user_id, is_owner)
   values (v_id, v_uid, true);
 
   perform public.audit('carrier_registered', 'carrier', v_id,
-    jsonb_build_object('usdot', p_usdot, 'in_census', v_census.usdot is not null));
+    jsonb_build_object('usdot', p_usdot, 'in_census', v_census.usdot is not null, 'terms', p_terms));
 
   return query
   select v_id,
@@ -1194,6 +1211,17 @@ begin
          v_census.email is not null,
          public.mask_email(v_census.email),
          'unverified'::text;
+end $$;
+
+create or replace function public.accept_terms(p_version text) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_carrier uuid := public.my_carrier_id();
+begin
+  if v_carrier is null then raise exception 'not a carrier'; end if;
+  if coalesce(p_version, '') !~ '^\d{4}-\d{2}-\d{2}(\.\d+)?$' then raise exception 'which terms?'; end if;
+  update public.carriers set terms_version = p_version, terms_accepted_at = now()
+   where id = v_carrier and terms_version is distinct from p_version;
+  if found then perform public.audit('terms_accepted', 'carrier', v_carrier, jsonb_build_object('terms', p_version)); end if;
 end $$;
 
 create or replace function public.carrier_from_census() returns trigger
@@ -1206,7 +1234,7 @@ begin
          city          = coalesce(c.city, new.city),
          state         = coalesce(c.state, new.state),
          contact_email = coalesce(c.contact_email, new.email)
-   where c.usdot = new.usdot
+   where c.usdot = new.usdot and c.closed_at is null
      and (c.contact_email is null or c.legal_name = 'USDOT ' || c.usdot);
   return null;
 end $$;
@@ -1312,7 +1340,8 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 revoke execute on function
-  public.register_carrier(bigint),
+  public.register_carrier(bigint, text),
+  public.accept_terms(text),
   public.issue_verification_code(uuid),
   public.verify_carrier_code(text),
   public.request_verify_help(text, text, text),
@@ -1323,7 +1352,8 @@ revoke execute on function
 from public, anon, authenticated;
 
 grant execute on function
-  public.register_carrier(bigint),
+  public.register_carrier(bigint, text),
+  public.accept_terms(text),
   public.verify_carrier_code(text),
   public.request_verify_help(text, text, text),
   public.category_supply(),
@@ -1367,6 +1397,13 @@ begin
     return query select v_p.id, v_p.credits, v_p.price_cents, v_p.is_starter,
                         v_carrier, v_c.legal_name, false,
                         'Verify your company before buying credits.'::text;
+    return;
+  end if;
+
+  if v_c.terms_version is null then
+    return query select v_p.id, v_p.credits, v_p.price_cents, v_p.is_starter,
+                        v_carrier, v_c.legal_name, false,
+                        'Agree to the Terms of use first.'::text;
     return;
   end if;
 
@@ -1806,6 +1843,48 @@ drop trigger if exists contact_unlocked_notify on public.contact_unlocks;
 create trigger contact_unlocked_notify after insert on public.contact_unlocks
   for each row execute function public.on_contact_unlocked();
 
+create or replace function public.tell_operators(p_kind text, p_payload jsonb) returns void
+language sql security definer set search_path = public as $$
+  select public.notify_enqueue(p_kind, p.id, public.alert_address(p.id), null, p_payload)
+    from public.profiles p where p.role = 'admin';
+$$;
+
+create or replace function public.on_ticket() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.support_tickets t
+              where t.id <> new.id and t.kind = new.kind and t.created_at > now() - interval '1 hour'
+                and t.usdot is not distinct from new.usdot and t.email is not distinct from new.email
+                and t.pack_id is not distinct from new.pack_id) then return new; end if;
+  perform public.tell_operators('ops_ticket', jsonb_build_object(
+    'what', new.kind, 'usdot', new.usdot, 'email', new.email, 'name', new.name, 'phone', new.phone,
+    'message', left(new.message, 600), 'cents', new.amount_cents,
+    'credits', (select p.credits from public.credit_packs p where p.id = new.pack_id),
+    'company', coalesce((select c.legal_name from public.carriers c where c.usdot = new.usdot and c.closed_at is null),
+                        (select f.legal_name from public.fmcsa_census f where f.usdot = new.usdot))));
+  return new;
+end $$;
+drop trigger if exists ticket_notify on public.support_tickets;
+create trigger ticket_notify after insert on public.support_tickets
+  for each row execute function public.on_ticket();
+
+create or replace function public.on_dispute() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.tell_operators('ops_dispute', jsonb_build_object(
+      'what', new.reason, 'detail', left(new.detail, 600), 'company', c.legal_name, 'usdot', c.usdot,
+      'phone', coalesce(c.contact_phone, (select f.phone from public.fmcsa_census f where f.usdot = c.usdot)),
+      'credits', u.credits_spent, 'place', nullif(concat_ws(', ', d.city, d.state), '')))
+    from public.contact_unlocks u
+    join public.carriers c on c.id = u.carrier_id
+    join public.driver_profiles d on d.id = u.driver_id
+   where u.id = new.unlock_id;
+  return new;
+end $$;
+drop trigger if exists dispute_notify on public.disputes;
+create trigger dispute_notify after insert on public.disputes
+  for each row execute function public.on_dispute();
+
 create or replace function public.notify_relevant(p_kind text, p_ref uuid)
 returns boolean
 language plpgsql stable security definer set search_path = public as $$
@@ -1931,7 +2010,8 @@ revoke execute on function
   public.finish_notification(uuid, boolean, text),
   public.requeue_stuck_notifications(),
   public.queue_contact_reminders(),
-  public.on_cdl_request(), public.on_cdl_decided(), public.on_contact_unlocked()
+  public.on_cdl_request(), public.on_cdl_decided(), public.on_contact_unlocked(),
+  public.tell_operators(text, jsonb), public.on_ticket(), public.on_dispute()
 from public, anon, authenticated;
 
 -- ===== marketplace-refunds.sql =====
@@ -1995,7 +2075,8 @@ begin
                         v_u.credits_spent, v_opens, v_closes; return;
   end if;
   if exists (select 1 from public.disputes d
-              where d.unlock_id = p_unlock and d.status = 'open') then
+              where d.unlock_id = p_unlock and d.status = 'open'
+                and d.reason <> 'nobody_called') then   -- that one is the driver's
     return query select false, true,
       ('Your claim is with support. Expect a response in 1-2 work days while we ' ||
        'review your request and check the case.')::text,
@@ -2341,7 +2422,7 @@ select c.id as carrier_id, c.legal_name, c.dba_name, c.usdot, c.city, c.state,
        (select count(*)::int from public.carrier_offers o where o.carrier_id = c.id and o.is_open) as open_offers
   from public.carriers c
   left join public.carrier_profiles p on p.carrier_id = c.id
- where not c.is_blocked and coalesce(
+ where not c.is_blocked and c.closed_at is null and coalesce(
        public.is_admin() or c.id = public.my_carrier_id()
        or (public.my_role() = 'driver' and (
             exists (select 1 from public.carrier_offers o where o.carrier_id = c.id and o.is_open)
@@ -2445,7 +2526,8 @@ language sql stable security definer set search_path = public as $$
       join public.driver_profiles d on d.id = u.driver_id
       join public.carriers c on c.id = u.carrier_id
       left join lateral (select m.* from public.messages m where m.unlock_id = u.id order by m.created_at desc limit 1) l on true
-     where d.user_id = auth.uid() or u.carrier_id = public.my_carrier_id()) t;
+     where (d.user_id = auth.uid() and c.closed_at is null)
+        or (u.carrier_id = public.my_carrier_id() and d.user_id is not null)) t;
 $$;
 
 create or replace function public.send_message(p_unlock uuid, p_body text) returns uuid
@@ -2455,10 +2537,11 @@ begin
   if v_side is null then raise exception 'chat opens after a contact is unlocked'; end if;
   if v_body is null or v_body = '' then raise exception 'write a message first'; end if;
   if length(v_body) > 2000 then raise exception 'that message is too long'; end if;
-  select x.*, c.is_blocked, c.legal_name, d.first_name, d.last_name, d.user_id as driver_user into u
+  select x.*, c.is_blocked, c.closed_at, c.legal_name, d.first_name, d.last_name, d.user_id as driver_user into u
     from public.contact_unlocks x join public.carriers c on c.id = x.carrier_id
     join public.driver_profiles d on d.id = x.driver_id where x.id = p_unlock;
   if u.is_blocked and v_side = 'carrier' then raise exception 'this account is blocked'; end if;
+  if u.closed_at is not null or u.driver_user is null then raise exception 'they have deleted their account'; end if;
   if u.chat_closed_at is not null then raise exception 'the driver has closed this chat'; end if;
   if (select count(*) from public.messages m where m.sender = auth.uid() and m.created_at > now() - interval '10 minutes') >= 40 then
     raise exception 'too many messages, wait a few minutes';
@@ -2612,6 +2695,107 @@ begin
   return (select value::jsonb from public.app_secrets where key = 'push_keys');
 end $$;
 
+create or replace function public.delete_my_account(p_lose_credits boolean default false) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid    uuid := auth.uid();
+  v_email  text;
+  v_signed bigint;
+  v_driver uuid;
+  v_c      public.carriers;
+  v_heir   uuid;
+begin
+  if v_uid is null then raise exception 'sign in first'; end if;
+  if public.is_admin() then raise exception 'an operator account cannot be deleted here'; end if;
+
+  select max((a->>'timestamp')::bigint) into v_signed
+    from jsonb_array_elements(coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb->'amr', '[]')) a;
+  if coalesce(v_signed, 0) < extract(epoch from now()) - 600 then raise exception 'enter your password first'; end if;
+
+  select email into v_email from auth.users where id = v_uid;
+
+  select id into v_driver from public.driver_profiles where user_id = v_uid for update;
+  if v_driver is not null then
+    delete from public.driver_cdl     where driver_id = v_driver;
+    delete from public.offer_interest where driver_id = v_driver;
+    delete from public.driver_views   where driver_id = v_driver;
+    if exists (select 1 from public.contact_unlocks where driver_id = v_driver)
+       or exists (select 1 from public.cdl_requests where driver_id = v_driver) then
+      update public.disputes set status = 'resolved', resolution = 'The driver deleted their account.', resolved_at = now()
+       where raised_by = v_uid and status = 'open';
+      update public.cdl_requests set status = 'declined', decided_at = now() where driver_id = v_driver and status = 'pending';
+      update public.cdl_requests set status = 'revoked',  revoked_at = now() where driver_id = v_driver and status = 'approved';
+      update public.cdl_requests set consent_ip = null where driver_id = v_driver;
+      update public.driver_profiles
+         set user_id = null, first_name = null, last_name = null, full_name = null, phone = null, email = null,
+             city = null, state = null, exp_months = null, years_exp = null, equipment = '{}', routes = '{}',
+             endorsements = '{}', categories = '{}', category = null, sap_status = false, desired_pay = null,
+             availability = null, available_from = null, is_published = false, is_paused = false
+       where id = v_driver;
+    else
+      delete from public.driver_profiles where id = v_driver;
+    end if;
+  end if;
+
+  select c.* into v_c from public.carrier_users cu join public.carriers c on c.id = cu.carrier_id
+   where cu.user_id = v_uid limit 1 for update of c;
+  if v_c.id is not null then
+    select cu.user_id into v_heir from public.carrier_users cu
+     where cu.carrier_id = v_c.id and cu.user_id <> v_uid order by cu.is_owner desc, cu.created_at limit 1;
+    if v_heir is not null then      -- a colleague carries the company on
+      update public.carrier_users set is_owner = true where carrier_id = v_c.id and user_id = v_heir;
+      v_c.id := null;
+    end if;
+  end if;
+  if v_c.id is not null then
+    if v_c.credits > 0 and not coalesce(p_lose_credits, false) then
+      raise exception 'you still have % credits: say that you give them up', v_c.credits;
+    end if;
+    delete from public.carrier_profiles      where carrier_id = v_c.id;
+    delete from public.carrier_offers        where carrier_id = v_c.id;
+    delete from public.saved_searches        where carrier_id = v_c.id;
+    delete from public.carrier_verifications where carrier_id = v_c.id;
+    update public.support_tickets set status = 'resolved', handled_at = now(),
+           message = coalesce(message, '') || E'\n\n--- the company deleted its account ---'
+     where carrier_id = v_c.id and status = 'open';
+    if v_c.is_blocked or exists (select 1 from public.credit_ledger where carrier_id = v_c.id)
+       or exists (select 1 from public.contact_unlocks where carrier_id = v_c.id)
+       or exists (select 1 from public.cdl_requests where carrier_id = v_c.id) then
+      update public.disputes set status = 'resolved', resolution = 'The company deleted its account.', resolved_at = now()
+       where raised_by = v_uid and status = 'open';
+      update public.cdl_requests set status = 'expired', expires_at = now()
+       where carrier_id = v_c.id and status in ('pending', 'approved');
+      if v_c.credits > 0 then
+        insert into public.credit_ledger (carrier_id, delta, balance_after, reason)
+        values (v_c.id, -v_c.credits, 0, 'account_closed');
+      end if;
+      update public.carriers
+         set credits = 0, contact_name = null, contact_email = null, contact_phone = null, closed_at = now()
+       where id = v_c.id;
+    else
+      delete from public.carriers where id = v_c.id;
+    end if;
+  end if;
+
+  delete from public.notifications n using public.messages m, public.contact_unlocks u
+   where n.kind = 'chat_message' and n.ref_id = m.id and m.unlock_id = u.id
+     and (u.driver_id = v_driver or u.carrier_id = v_c.id);
+  delete from public.messages m using public.contact_unlocks u
+   where m.unlock_id = u.id and (u.driver_id = v_driver or u.carrier_id = v_c.id);
+  update public.contact_unlocks
+     set released_at = coalesce(released_at, now()), status = 'released'
+   where driver_id = v_driver or carrier_id = v_c.id;
+
+  update public.support_tickets
+     set email = null, name = null, phone = null, handled_at = coalesce(handled_at, now()),
+         status = case when status = 'open' then 'resolved' else status end
+   where lower(email) = lower(v_email);
+  update public.disputes set raised_by = null where raised_by = v_uid;
+  perform public.audit('account_deleted', case when v_driver is not null then 'driver' else 'carrier' end,
+                       coalesce(v_driver, v_c.id), '{}'::jsonb);
+  delete from auth.users where id = v_uid;      -- the rest goes with it
+end $$;
+
 revoke all on public.driver_views, public.company_cards, public.carrier_profiles, public.carrier_offers,
               public.offer_interest, public.saved_searches, public.messages from anon, authenticated;
 grant select on public.company_cards, public.carrier_profiles, public.carrier_offers,
@@ -2625,13 +2809,14 @@ revoke execute on function
   public.mark_read(uuid), public.close_chat(uuid, boolean), public.save_search(text, jsonb), public.drop_search(uuid),
   public.search_matches(public.driver_profiles, jsonb), public.queue_search_alerts(),
   public.save_push(text, text, text), public.drop_push(text), public.claim_pushes(int), public.forget_push(text),
-  public.push_keys(jsonb)
+  public.push_keys(jsonb), public.delete_my_account(boolean)
 from public, anon, authenticated;
 grant execute on function
   public.offers_for_me(), public.fit_for_offer(uuid), public.set_interest(uuid, boolean), public.drivers_by_state(),
   public.note_view(uuid), public.my_views(), public.set_outcome(uuid, text), public.chat_side(uuid), public.my_chats(),
   public.send_message(uuid, text), public.mark_read(uuid), public.close_chat(uuid, boolean),
-  public.save_search(text, jsonb), public.drop_search(uuid), public.save_push(text, text, text), public.drop_push(text)
+  public.save_search(text, jsonb), public.drop_search(uuid), public.save_push(text, text, text), public.drop_push(text),
+  public.delete_my_account(boolean)
 to authenticated;
 grant execute on function public.queue_search_alerts(), public.claim_pushes(int), public.forget_push(text), public.push_keys(jsonb) to service_role;
 
@@ -2697,14 +2882,14 @@ returns table (
 )
 language sql stable security definer set search_path = public as $$
   select
-    (select count(*) from public.carriers where status <> 'verified' and not is_blocked)::int,
+    (select count(*) from public.carriers where status <> 'verified' and not is_blocked and closed_at is null)::int,
     (select count(*) from public.support_tickets where status = 'open')::int,
     (select count(*) from public.disputes where status = 'open')::int,
-    (select count(*) from public.carriers)::int,
-    (select count(*) from public.carriers where status = 'verified')::int,
+    (select count(*) from public.carriers where closed_at is null)::int,
+    (select count(*) from public.carriers where status = 'verified' and closed_at is null)::int,
     (select count(*) from public.carriers where is_blocked)::int,
-    (select count(*) from public.driver_profiles)::int,
-    (select count(*) from public.driver_profiles where last_active_at > now() - interval '7 days')::int,
+    (select count(*) from public.driver_profiles where user_id is not null)::int,
+    (select count(*) from public.driver_profiles where user_id is not null and last_active_at > now() - interval '7 days')::int,
     (select coalesce(sum(credits), 0) from public.carriers)::int,
     (select coalesce(sum(cp.price_cents), 0)
        from public.credit_ledger l
@@ -2748,7 +2933,7 @@ language sql stable security definer set search_path = public as $$
         from public.carrier_verifications
        where carrier_id = c.id order by created_at desc limit 1
     ) v on true
-   where public.is_admin() and c.status <> 'verified' and not c.is_blocked
+   where public.is_admin() and c.status <> 'verified' and not c.is_blocked and c.closed_at is null
    order by exists (select 1 from public.support_tickets t
                      where t.usdot = c.usdot and t.kind = 'verify_help' and t.status = 'open') desc,
             c.created_at desc;
@@ -2797,7 +2982,7 @@ language sql stable security definer set search_path = public as $$
          p.credits, t.amount_cents
     from public.support_tickets t
     left join public.credit_packs p on p.id = t.pack_id
-    left join public.carriers c on c.usdot = t.usdot
+    left join public.carriers c on c.usdot = t.usdot and c.closed_at is null
     left join public.fmcsa_census f on f.usdot = t.usdot
    where public.is_admin() and (p_status is null or t.status = p_status)
    order by t.created_at desc
@@ -2849,19 +3034,23 @@ begin
                  from public.carriers c where c.id = v_t.carrier_id;
 end $$;
 
+drop function if exists public.admin_disputes(text);   -- it returns one more column than it used to
 create or replace function public.admin_disputes(p_status text default 'open')
 returns table (
   id uuid, status text, reason text, detail text, created_at timestamptz,
   resolution text, credits_refunded int,
   carrier_id uuid, carrier_name text, usdot bigint, carrier_credits int,
-  driver_label text, paid_credits int, unlocked_at timestamptz
+  driver_label text, paid_credits int, unlocked_at timestamptz,
+  by_driver boolean, carrier_phone text
 )
 language sql stable security definer set search_path = public as $$
   select d.id, d.status, d.reason, d.detail, d.created_at,
          d.resolution, d.credits_refunded,
          c.id, c.legal_name, c.usdot, c.credits,
          coalesce(dp.full_name, left(dp.id::text, 8)),
-         u.credits_spent, u.unlocked_at
+         u.credits_spent, u.unlocked_at,
+         d.reason = 'nobody_called',
+         coalesce(c.contact_phone, (select f.phone from public.fmcsa_census f where f.usdot = c.usdot))
     from public.disputes d
     join public.contact_unlocks u  on u.id = d.unlock_id
     join public.carriers c         on c.id = u.carrier_id
@@ -2891,11 +3080,14 @@ begin
    where d.id = p_dispute and d.status = 'open'
      for update;
   if not found then raise exception 'dispute not found or already decided'; end if;
-  if p_approve and v_d.refunded_at is not null then
+  if p_approve and v_d.refunded_at is not null and v_d.reason <> 'nobody_called' then
     raise exception 'this unlock was already refunded';
   end if;
 
-  if p_approve then
+  if p_approve and v_d.reason = 'nobody_called' then
+    update public.contact_unlocks set released_at = coalesce(released_at, now()), status = 'released'
+     where id = v_d.unlock_id;
+  elsif p_approve then
     v_give := v_d.credits_spent;
     update public.contact_unlocks
        set refunded_at = now(), released_at = coalesce(released_at, now()), status = 'released'
@@ -2905,9 +3097,8 @@ begin
     insert into public.credit_ledger
       (carrier_id, delta, balance_after, reason, unlock_id)
     values (v_d.carrier_id, v_give, v_bal, 'refund', v_d.unlock_id);
-  else
-    select credits into v_bal from public.carriers where id = v_d.carrier_id;
   end if;
+  select credits into v_bal from public.carriers where id = v_d.carrier_id;
 
   update public.disputes
      set status = case when p_approve then 'resolved' else 'rejected' end,
@@ -2933,7 +3124,7 @@ returns table (
 language sql stable security definer set search_path = public as $$
   select c.id, c.usdot, c.mc_number, c.legal_name, c.dba_name,
          c.contact_name, c.contact_email, c.contact_phone,
-         c.city, c.state, c.status::text, c.is_blocked, c.block_reason,
+         c.city, c.state, case when c.closed_at is null then c.status::text else 'closed' end, c.is_blocked, c.block_reason,
          c.credits, c.created_at, c.verified_at, c.review_notes, c.verified_method,
          coalesce((select -sum(l.delta) from public.credit_ledger l
                     where l.carrier_id = c.id and l.delta < 0), 0)::int,
@@ -3015,13 +3206,43 @@ language sql stable security definer set search_path = public as $$
            where r.driver_id = d.id and r.status = 'pending')::int,
          (select count(*) from public.contact_unlocks u where u.driver_id = d.id)::int
     from public.driver_profiles d
-   where public.is_admin()
+   where public.is_admin() and d.user_id is not null
      and (p_q is null or btrim(p_q) = ''
           or d.city  ilike '%' || btrim(p_q) || '%'
           or d.state ilike '%' || btrim(p_q) || '%'
           or d.id::text = btrim(p_q))
    order by d.last_active_at desc
    limit 200;
+$$;
+
+create or replace function public.admin_jobs() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when public.is_admin() then jsonb_build_object(
+    'offers', (select coalesce(jsonb_agg(to_jsonb(x) order by x.created_at desc), '[]') from (
+      select o.id, o.title, o.is_open, o.created_at, o.pay, o.route, o.equipment, o.details,
+             p.label as category, c.legal_name as company, c.usdot, c.status = 'verified' as verified,
+             (select count(*)::int from public.cdl_requests r where r.offer_id = o.id) as asked,
+             (select coalesce(jsonb_agg(jsonb_build_object('driver', left(d.id::text, 8), 'at', i.created_at,
+                       'place', concat_ws(', ', d.city, d.state), 'fit', public.offer_fit(d, o)->>'score') order by i.created_at desc), '[]')
+                from public.offer_interest i join public.driver_profiles d on d.id = i.driver_id
+               where i.offer_id = o.id) as interested
+        from public.carrier_offers o
+        join public.carriers c on c.id = o.carrier_id
+        left join public.price_table p on p.category = o.category
+       order by o.created_at desc limit 200) x),
+    'hires', (select coalesce(jsonb_agg(to_jsonb(h) order by h.hired_at desc), '[]') from (
+      select u.id, u.hired_at, u.unlocked_at, u.credits_spent, c.legal_name as company, c.usdot,
+             left(d.id::text, 8) as driver, nullif(concat_ws(', ', d.city, d.state), '') as place,
+             p.label as category, u.driver_disputed_at is not null as disputed,
+             (select o.title from public.cdl_requests r join public.carrier_offers o on o.id = r.offer_id
+               where r.carrier_id = u.carrier_id and r.driver_id = u.driver_id
+               order by r.requested_at desc limit 1) as offer
+        from public.contact_unlocks u
+        join public.carriers c on c.id = u.carrier_id
+        join public.driver_profiles d on d.id = u.driver_id
+        left join public.price_table p on p.category = u.category
+       where u.outcome = 'hired'
+       order by u.hired_at desc limit 200) h)) end;
 $$;
 
 create or replace function public.admin_audit(p_limit int default 100)
@@ -3068,7 +3289,7 @@ grant execute on function
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
-  public.admin_audit(int)
+  public.admin_jobs(), public.admin_audit(int)
 to authenticated;
 
 revoke execute on function
@@ -3079,7 +3300,7 @@ revoke execute on function
   public.admin_resolve_dispute(uuid, boolean, text),
   public.admin_carriers(text), public.admin_set_blocked(uuid, boolean, text),
   public.admin_adjust_credits(uuid, int, text), public.admin_drivers(text),
-  public.admin_audit(int), public.reject_discriminatory_tags()
+  public.admin_jobs(), public.admin_audit(int), public.reject_discriminatory_tags()
 from public, anon;
 
 drop view if exists public.published_offers;

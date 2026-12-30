@@ -218,7 +218,7 @@ select c.id as carrier_id, c.legal_name, c.dba_name, c.usdot, c.city, c.state,
        (select count(*)::int from public.carrier_offers o where o.carrier_id = c.id and o.is_open) as open_offers
   from public.carriers c
   left join public.carrier_profiles p on p.carrier_id = c.id
- where not c.is_blocked and coalesce(
+ where not c.is_blocked and c.closed_at is null and coalesce(
        public.is_admin() or c.id = public.my_carrier_id()
        or (public.my_role() = 'driver' and (
             exists (select 1 from public.carrier_offers o where o.carrier_id = c.id and o.is_open)
@@ -339,7 +339,9 @@ language sql stable security definer set search_path = public as $$
       join public.driver_profiles d on d.id = u.driver_id
       join public.carriers c on c.id = u.carrier_id
       left join lateral (select m.* from public.messages m where m.unlock_id = u.id order by m.created_at desc limit 1) l on true
-     where d.user_id = auth.uid() or u.carrier_id = public.my_carrier_id()) t;
+     -- Nobody is left to read it once the other side has deleted their account.
+     where (d.user_id = auth.uid() and c.closed_at is null)
+        or (u.carrier_id = public.my_carrier_id() and d.user_id is not null)) t;
 $$;
 
 create or replace function public.send_message(p_unlock uuid, p_body text) returns uuid
@@ -349,10 +351,11 @@ begin
   if v_side is null then raise exception 'chat opens after a contact is unlocked'; end if;
   if v_body is null or v_body = '' then raise exception 'write a message first'; end if;
   if length(v_body) > 2000 then raise exception 'that message is too long'; end if;
-  select x.*, c.is_blocked, c.legal_name, d.first_name, d.last_name, d.user_id as driver_user into u
+  select x.*, c.is_blocked, c.closed_at, c.legal_name, d.first_name, d.last_name, d.user_id as driver_user into u
     from public.contact_unlocks x join public.carriers c on c.id = x.carrier_id
     join public.driver_profiles d on d.id = x.driver_id where x.id = p_unlock;
   if u.is_blocked and v_side = 'carrier' then raise exception 'this account is blocked'; end if;
+  if u.closed_at is not null or u.driver_user is null then raise exception 'they have deleted their account'; end if;
   if u.chat_closed_at is not null then raise exception 'the driver has closed this chat'; end if;
   if (select count(*) from public.messages m where m.sender = auth.uid() and m.created_at > now() - interval '10 minutes') >= 40 then
     raise exception 'too many messages, wait a few minutes';
@@ -522,6 +525,117 @@ begin
 end $$;
 
 -- ===========================================================================
+-- Delete my account
+-- ===========================================================================
+--
+-- Everything personal goes at once. What stays is what somebody else paid for or
+-- agreed to: that a company bought a contact, that a driver gave consent, what
+-- was paid. Those rows are kept with the person taken out of them. With no such
+-- history nothing is kept at all.
+create or replace function public.delete_my_account(p_lose_credits boolean default false) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_uid    uuid := auth.uid();
+  v_email  text;
+  v_signed bigint;
+  v_driver uuid;
+  v_c      public.carriers;
+  v_heir   uuid;
+begin
+  if v_uid is null then raise exception 'sign in first'; end if;
+  if public.is_admin() then raise exception 'an operator account cannot be deleted here'; end if;
+
+  -- An unlocked phone is not enough: the password was typed in the last ten minutes.
+  select max((a->>'timestamp')::bigint) into v_signed
+    from jsonb_array_elements(coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb->'amr', '[]')) a;
+  if coalesce(v_signed, 0) < extract(epoch from now()) - 600 then raise exception 'enter your password first'; end if;
+
+  select email into v_email from auth.users where id = v_uid;
+
+  select id into v_driver from public.driver_profiles where user_id = v_uid for update;
+  if v_driver is not null then
+    delete from public.driver_cdl     where driver_id = v_driver;
+    delete from public.offer_interest where driver_id = v_driver;
+    delete from public.driver_views   where driver_id = v_driver;
+    if exists (select 1 from public.contact_unlocks where driver_id = v_driver)
+       or exists (select 1 from public.cdl_requests where driver_id = v_driver) then
+      update public.disputes set status = 'resolved', resolution = 'The driver deleted their account.', resolved_at = now()
+       where raised_by = v_uid and status = 'open';
+      update public.cdl_requests set status = 'declined', decided_at = now() where driver_id = v_driver and status = 'pending';
+      update public.cdl_requests set status = 'revoked',  revoked_at = now() where driver_id = v_driver and status = 'approved';
+      update public.cdl_requests set consent_ip = null where driver_id = v_driver;
+      update public.driver_profiles
+         set user_id = null, first_name = null, last_name = null, full_name = null, phone = null, email = null,
+             city = null, state = null, exp_months = null, years_exp = null, equipment = '{}', routes = '{}',
+             endorsements = '{}', categories = '{}', category = null, sap_status = false, desired_pay = null,
+             availability = null, available_from = null, is_published = false, is_paused = false
+       where id = v_driver;
+    else
+      delete from public.driver_profiles where id = v_driver;
+    end if;
+  end if;
+
+  select c.* into v_c from public.carrier_users cu join public.carriers c on c.id = cu.carrier_id
+   where cu.user_id = v_uid limit 1 for update of c;
+  if v_c.id is not null then
+    select cu.user_id into v_heir from public.carrier_users cu
+     where cu.carrier_id = v_c.id and cu.user_id <> v_uid order by cu.is_owner desc, cu.created_at limit 1;
+    if v_heir is not null then      -- a colleague carries the company on
+      update public.carrier_users set is_owner = true where carrier_id = v_c.id and user_id = v_heir;
+      v_c.id := null;
+    end if;
+  end if;
+  if v_c.id is not null then
+    if v_c.credits > 0 and not coalesce(p_lose_credits, false) then
+      raise exception 'you still have % credits: say that you give them up', v_c.credits;
+    end if;
+    delete from public.carrier_profiles      where carrier_id = v_c.id;
+    delete from public.carrier_offers        where carrier_id = v_c.id;
+    delete from public.saved_searches        where carrier_id = v_c.id;
+    delete from public.carrier_verifications where carrier_id = v_c.id;
+    update public.support_tickets set status = 'resolved', handled_at = now(),
+           message = coalesce(message, '') || E'\n\n--- the company deleted its account ---'
+     where carrier_id = v_c.id and status = 'open';
+    if v_c.is_blocked or exists (select 1 from public.credit_ledger where carrier_id = v_c.id)
+       or exists (select 1 from public.contact_unlocks where carrier_id = v_c.id)
+       or exists (select 1 from public.cdl_requests where carrier_id = v_c.id) then
+      update public.disputes set status = 'resolved', resolution = 'The company deleted its account.', resolved_at = now()
+       where raised_by = v_uid and status = 'open';
+      update public.cdl_requests set status = 'expired', expires_at = now()
+       where carrier_id = v_c.id and status in ('pending', 'approved');
+      if v_c.credits > 0 then
+        insert into public.credit_ledger (carrier_id, delta, balance_after, reason)
+        values (v_c.id, -v_c.credits, 0, 'account_closed');
+      end if;
+      update public.carriers
+         set credits = 0, contact_name = null, contact_email = null, contact_phone = null, closed_at = now()
+       where id = v_c.id;
+    else
+      delete from public.carriers where id = v_c.id;
+    end if;
+  end if;
+
+  -- Conversations, on both sides, and the driver goes back on the board.
+  delete from public.notifications n using public.messages m, public.contact_unlocks u
+   where n.kind = 'chat_message' and n.ref_id = m.id and m.unlock_id = u.id
+     and (u.driver_id = v_driver or u.carrier_id = v_c.id);
+  delete from public.messages m using public.contact_unlocks u
+   where m.unlock_id = u.id and (u.driver_id = v_driver or u.carrier_id = v_c.id);
+  update public.contact_unlocks
+     set released_at = coalesce(released_at, now()), status = 'released'
+   where driver_id = v_driver or carrier_id = v_c.id;
+
+  update public.support_tickets
+     set email = null, name = null, phone = null, handled_at = coalesce(handled_at, now()),
+         status = case when status = 'open' then 'resolved' else status end
+   where lower(email) = lower(v_email);
+  update public.disputes set raised_by = null where raised_by = v_uid;
+  perform public.audit('account_deleted', case when v_driver is not null then 'driver' else 'carrier' end,
+                       coalesce(v_driver, v_c.id), '{}'::jsonb);
+  delete from auth.users where id = v_uid;      -- the rest goes with it
+end $$;
+
+-- ===========================================================================
 -- Who may call what
 -- ===========================================================================
 
@@ -538,12 +652,13 @@ revoke execute on function
   public.mark_read(uuid), public.close_chat(uuid, boolean), public.save_search(text, jsonb), public.drop_search(uuid),
   public.search_matches(public.driver_profiles, jsonb), public.queue_search_alerts(),
   public.save_push(text, text, text), public.drop_push(text), public.claim_pushes(int), public.forget_push(text),
-  public.push_keys(jsonb)
+  public.push_keys(jsonb), public.delete_my_account(boolean)
 from public, anon, authenticated;
 grant execute on function
   public.offers_for_me(), public.fit_for_offer(uuid), public.set_interest(uuid, boolean), public.drivers_by_state(),
   public.note_view(uuid), public.my_views(), public.set_outcome(uuid, text), public.chat_side(uuid), public.my_chats(),
   public.send_message(uuid, text), public.mark_read(uuid), public.close_chat(uuid, boolean),
-  public.save_search(text, jsonb), public.drop_search(uuid), public.save_push(text, text, text), public.drop_push(text)
+  public.save_search(text, jsonb), public.drop_search(uuid), public.save_push(text, text, text), public.drop_push(text),
+  public.delete_my_account(boolean)
 to authenticated;
 grant execute on function public.queue_search_alerts(), public.claim_pushes(int), public.forget_push(text), public.push_keys(jsonb) to service_role;

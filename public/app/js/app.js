@@ -21,6 +21,10 @@
     user: null,
     profile: null,
 
+    // The date on /terms, with a number after it for a second change that day.
+    // driver_search shows a name only from '2026-12-28.2' on.
+    TERMS: '2026-12-28.2',
+
     /* ── plumbing ─────────────────────────────────────────────── */
 
     // Postgres raises an exception for every rule violation, so the message is
