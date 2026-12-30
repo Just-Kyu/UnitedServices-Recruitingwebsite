@@ -17,12 +17,20 @@
     return '<g class="wh" style="transform-origin:' + x + 'px 59px"><circle class="ty" cx="' + x + '" cy="59" r="8"/>' +
       '<circle class="hub" cx="' + x + '" cy="59" r="3.4"/><path class="sp" d="M' + x + ' 52.6v2.6M' + x + ' 62.8v2.6"/></g>';
   }
+  // A Freightliner Cascadia: tall roof that falls to a raked windshield, short
+  // sloping hood, swept headlight, skirts down to the drive wheels.
   var TRACTOR =
-    '<path class="bd" d="M157 53V17q0-7 7-7h15q6 0 9 5l9 15h17q9 0 12 6l3 9v8z"/>' +       // sleeper, cab, hood
-    '<path class="gl" d="M181 17h2.6q2.2 0 3.4 2l6 11h-12z"/>' +                            // side window
-    '<path class="ln" d="M176 53V32M176 36h22M213 30v9M184 40h5"/>' +
-    '<path class="bd" d="M226 48h6v6h-9z"/><path class="ln" d="M153.5 50V12"/>' +         // bumper, stack
-    '<path class="ln" d="M150 53h74"/>';
+    '<path class="ln" d="M127 53h38"/>' +                                                    // frame
+    '<path class="bd" d="M159 49V12.500q0-4 4-4h15c9.500 0 14.500 5.500 19 15.500l9.500 13.500c9 .9 16.500 2.900 20.800 6.200q3.700 2.800 4.300 9.300l.6 9h-7.700a10.700 10.700 0 0 0-21.400 0H165.500V49z"/>' +
+    '<path class="gl" d="M187.500 25.500h4.500l7.300 11.700v1.800h-11.800z"/><path class="gl" d="M195.300 25.500l8.700 12.300"/>' +      // door window, pillar
+    '<rect class="gl" x="167" y="26" width="9" height="8.500" rx="1.500"/>' +                       // sleeper window
+    '<path class="lt" d="M183.500 23v26M165.500 49h37.500M160 20.500h33.500"/>' +                      // door, skirt, roof cap
+    '<path class="ln" d="M188.500 44h4M188 55.500h9"/>' +                                           // handle, step
+    '<rect class="bd" x="200.500" y="29.500" width="3.600" height="9.500" rx="1.200"/>' +            // mirror
+    '<path class="hub" d="M220.500 46q6.800.6 9.700 3.900l.6 3.900q-7.200-.8-10.300-7.800z"/>' +           // headlight
+    '<path class="ln" d="M224.500 57.500h7.500"/>';                                                 // bumper
+  var AXLES = [134, 153, 214];                                                             // two drive, one steer
+  var FIFTH = '<path class="ln" d="M136 49.500h17l3 3"/>';                                  // the plate a trailer sits on
   var TAIL = '<path class="ln" d="M6 53h146"/>';
   var LEGS = '<path class="ln" d="M112 51v11M118 51v11M109 62h12"/>';
   var BOX = '<rect class="bd" x="4" y="9" width="142" height="42" rx="2.5"/>';
@@ -46,8 +54,8 @@
     var t = TRAILER[kind];
     if (t == null) { kind = 'Dry Van'; t = TRAILER[kind]; }
     var rear = REAR[kind] || [22, 41];
-    return svg('truck' + (t ? '' : ' solo'), t ? '0 4 240 66' : '140 4 100 66',
-      (t ? t + TAIL + wheel(rear[0]) + wheel(rear[1]) : '') + TRACTOR + wheel(168) + wheel(187) + wheel(213), label);
+    return svg('truck' + (t ? '' : ' solo'), t ? '0 4 240 66' : '122 4 118 66',
+      '<g class="bob">' + (t ? t + TAIL : FIFTH) + TRACTOR + '</g>' + (t ? rear : []).concat(AXLES).map(wheel).join(''), label);
   }
 
   /* ── the map ────────────────────────────────────────────────── */
@@ -86,7 +94,7 @@
   var ROAD = '<path class="ln" d="M8 108h224"/><path class="dash" d="M8 114h224"/>';
   var PIC = {
     road: '<path class="lt" d="M150 100V52M138 52h52v-26h-52zM146 34h36M146 41h24"/><path class="lt" d="M178 100V52"/>' + ROAD +
-      '<g class="rolls" transform="translate(16 62) scale(.62)">' + TRAILER['Dry Van'] + TAIL + wheel(22) + wheel(41) + TRACTOR + wheel(168) + wheel(187) + wheel(213) + '</g>',
+      '<g class="rolls" transform="translate(16 62) scale(.62)">' + '<g class="bob">' + TRAILER['Dry Van'] + TAIL + TRACTOR + '</g>' + [22, 41].concat(AXLES).map(wheel).join('') + '</g>',
     ask: '<path class="bd" d="M82 22h76q5 0 5 5v77q0 5-5 5H82q-5 0-5-5V27q0-5 5-5z"/><path class="bd" d="M104 16h32v12h-32z"/>' +
       '<path class="lt" d="M90 44h32M90 54h44M90 78h60M90 88h40"/><path class="tick" d="M128 66l8 8 18-22"/>',
     phone: '<rect class="bd" x="97" y="12" width="46" height="92" rx="8"/><path class="lt" d="M113 19h14M112 97h16"/>' +

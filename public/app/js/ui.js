@@ -135,21 +135,20 @@
   };
   A.fit = function (f) { return A.ring(f.score / 10, f.score + '<small>/10</small>', 'fit'); };
 
-  // The truck on its road. Call again with another number and it drives there.
+  // The truck on its road, always rolling. Call again with another number and it
+  // drives on to there.
   A.road = function (host, pct, kind) {
     if (!host) return;
     var r = host.querySelector('.road');
     if (!r) {
-      host.innerHTML = '<div class="road"><i class="flag"></i><span class="rig"></span><i class="tar"></i></div>';
+      host.innerHTML = '<div class="road"><i class="posts"></i><i class="flag"></i><span class="rig"></span><i class="tar"></i><i class="lane"></i></div>';
       r = host.querySelector('.road');
     }
     var rig = r.querySelector('.rig');
     if (rig.dataset.kind !== String(kind)) { rig.innerHTML = art.truck(kind); rig.dataset.kind = String(kind); }
     if (r.dataset.pct === String(pct)) return;
     r.dataset.pct = pct;
-    clearTimeout(r.off); r.classList.add('go');
     requestAnimationFrame(function () { r.style.setProperty('--at', pct / 100); });
-    r.off = setTimeout(function () { r.classList.remove('go'); }, 1200);
     r.classList.toggle('there', pct >= 100);
   };
 
